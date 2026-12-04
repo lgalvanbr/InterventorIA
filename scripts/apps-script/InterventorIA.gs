@@ -16,6 +16,8 @@ var IA_DOMINIO_PROPIO = 'incolta';  // correos de este dominio cuentan como ENVI
 var IA_DIAS_SINCRONIZACION = 2;     // ventana de cada sincronización (cubre de sobra 12 horas)
 var IA_HORAS_DIARIAS = [6, 18];     // 6:00 a. m. y 6:00 p. m.
 var IA_FECHA_HISTORICO = '2026/01/01';
+// Solo los correos de este proyecto (búsqueda de Gmail); vacío = todo el buzón
+var IA_FILTRO = '';
 
 // Correos automáticos que no son correspondencia (mismos filtros del script de informes)
 var IA_REMITENTES_EXCLUIDOS = [
@@ -32,7 +34,7 @@ var IA_ASUNTOS_EXCLUIDOS = [
 
 /** Sincronización periódica: correos de los últimos días. */
 function sincronizarInterventorIA() {
-  var query = 'newer_than:' + IA_DIAS_SINCRONIZACION + 'd -in:trash -in:spam';
+  var query = 'newer_than:' + IA_DIAS_SINCRONIZACION + 'd -in:trash -in:spam' + (IA_FILTRO ? ' ' + IA_FILTRO : '');
   var total = 0;
   for (var start = 0; ; start += 100) {
     var threads = GmailApp.search(query, start, 100);
@@ -51,7 +53,7 @@ function cargarHistoricoInterventorIA() {
   var props = PropertiesService.getScriptProperties();
   var start = Number(props.getProperty('IA_HISTORICO_OFFSET') || 0);
   var inicio = Date.now();
-  var query = 'after:' + IA_FECHA_HISTORICO + ' -in:trash -in:spam';
+  var query = 'after:' + IA_FECHA_HISTORICO + ' -in:trash -in:spam' + (IA_FILTRO ? ' ' + IA_FILTRO : '');
   var total = 0;
   while (Date.now() - inicio < 4.5 * 60 * 1000) {
     var threads = GmailApp.search(query, start, 50);
@@ -99,7 +101,7 @@ function enviarHilos_(threads) {
       if (IA_REMITENTES_EXCLUIDOS.some(function (r) { return deLower.indexOf(r) !== -1; })) return;
       if (IA_ASUNTOS_EXCLUIDOS.some(function (a) { return asuntoLower.indexOf(a) !== -1; })) return;
 
-      var enviado = (miCorreo && deLower.indexOf(miCorreo) !== -1) || deLower.indexOf(IA_DOMINIO_PROPIO) !== -1;
+      var enviado = (miCorreo && deLower.indexOf(miCorreo) !== -1) || (IA_DOMINIO_PROPIO && deLower.indexOf(IA_DOMINIO_PROPIO) !== -1);
       var fecha = message.getDate();
       items.push({
         id: message.getId(),

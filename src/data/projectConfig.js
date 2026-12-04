@@ -131,7 +131,12 @@ export const generateFrentes = (rawList, isMallaVial, prefijo = isMallaVial ? 'f
       prioridad: f.prioridad || 'Normal',
       adicion: !!f.adicion,
       pk: f.pk || '',
-      name: `${etiqueta} - CIV ${f.civ} (${f.eje})`,
+      // Sin CIV (p. ej. niveles de un edificio) el nombre es solo el eje
+      name: f.civ ? `${etiqueta} - CIV ${f.civ} (${f.eje})` : `${etiqueta} - ${f.eje}`,
+      // Primera ficha del registro fotográfico (proyectos con config.fichas)
+      fichaInicial: f.fichaInicial || '',
+      // Nivel en los planos del edificio (proyectos con config.planos)
+      nivelPlano: f.nivelPlano || '',
       description: f.description || `Tramo: ${f.desde} hasta ${f.hasta} - Área: ${f.area} m2 - Malla: ${f.type || 'N/A'}`,
       latitude: f.lat,
       longitude: f.lng,

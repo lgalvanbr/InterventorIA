@@ -11,7 +11,7 @@ import { createProjectsStore, summarizeProject, validateProjectConfig } from './
 import { draftProjectFromDocuments, isAssistantConfigured } from './_projectAssistant.js';
 import { summarizeWeekActivities } from './_actividadesAI.js';
 import { createCorrespondenciaStore } from './_correspondenciaStore.js';
-import { normalizeItem, mapRecordKeys } from '../src/data/correspondencia.js';
+import { normalizeItem, mapRecordKeys, reglasComponente } from '../src/data/correspondencia.js';
 
 // Supabase (una fila por semana) en producción; archivo local si no hay credenciales
 const reportsStore = createReportsStore({ supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY });
@@ -637,8 +637,9 @@ export default async function handler(req, res) {
     // encabezados de la hoja y se combinan sin pisar lo gestionado en la app
     const fromSource = isIngest || body.fuente === 'excel';
     const origen = isIngest ? String(body.fuente || 'integracion').slice(0, 40) : (fromSource ? 'excel' : 'app');
+    const reglas = reglasComponente(config);
     const items = raw
-      .map(i => (fromSource ? normalizeItem(mapRecordKeys(i), { origen, hints }) : (i.id ? i : normalizeItem(i, { origen, hints }))))
+      .map(i => (fromSource ? normalizeItem(mapRecordKeys(i), { origen, hints, reglas }) : (i.id ? i : normalizeItem(i, { origen, hints, reglas }))))
       .filter(i => i.id && (i.fecha || i.asunto));
 
     try {

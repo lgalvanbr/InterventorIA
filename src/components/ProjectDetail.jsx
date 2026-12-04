@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Trash2, X } from 'lucide-react';
 import MapView from './MapView';
+import { useProject } from '../context/ProjectContext';
+import { usaPlanos } from '../data/planos';
 import ComplianceTabs from './ComplianceTabs';
 import PhotoGallery from './PhotoGallery';
 
@@ -121,6 +123,8 @@ export default function ProjectDetail({
 
   const [showFrenteModal, setShowFrenteModal] = useState(false);
   const [isMapLocatingMode, setIsMapLocatingMode] = useState(false);
+  // Edificio: los frentes son niveles sobre planos (sin coordenadas ni filtro vial/público)
+  const planos = usaPlanos(useProject());
 
   // Frente Form State
   const [frenteName, setFrenteName] = useState('');
@@ -428,11 +432,11 @@ export default function ProjectDetail({
         <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col max-h-[850px]">
           <div className="flex justify-between items-center border-b border-slate-100 pb-4 mb-4 flex-wrap gap-2">
             <div>
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Ubicaciones</span>
-              <h3 className="font-bold text-slate-800 text-sm uppercase">Frentes de Obra</h3>
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">{planos ? 'Edificio' : 'Ubicaciones'}</span>
+              <h3 className="font-bold text-slate-800 text-sm uppercase">{planos ? 'Niveles' : 'Frentes de Obra'}</h3>
             </div>
             
-            {isUnified && (
+            {isUnified && !planos && (
               <div className="flex bg-slate-100 p-0.5 rounded text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                 <button 
                   type="button"
@@ -515,9 +519,9 @@ export default function ProjectDetail({
                     
                     <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-400 font-bold border-t border-slate-100/50 pt-3 mb-3">
                       <div>
-                        <span className="block uppercase tracking-widest text-[8px]">Coordenadas</span>
+                        <span className="block uppercase tracking-widest text-[8px]">{planos ? 'Nivel' : 'Coordenadas'}</span>
                         <span className="font-mono-numbers text-slate-600">
-                          {parseFloat(f.latitude).toFixed(4)}, {parseFloat(f.longitude).toFixed(4)}
+                          {planos ? f.alias : `${parseFloat(f.latitude).toFixed(4)}, ${parseFloat(f.longitude).toFixed(4)}`}
                         </span>
                       </div>
                       <div>
@@ -626,8 +630,8 @@ export default function ProjectDetail({
                   </div>
                 </div>
 
-                {/* Coordinate Map Picker Trigger */}
-                <div>
+                {/* Coordinate Map Picker Trigger (no aplica a niveles de un edificio) */}
+                <div hidden={planos}>
                   <button 
                     type="button" 
                     className="w-full bg-slate-50 border border-slate-300 text-slate-700 font-bold text-xs py-2 rounded flex items-center justify-center gap-1.5 transition-all hover:bg-slate-100" 

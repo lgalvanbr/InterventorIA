@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { storageKey } from '../data/projectSession';
+import { useProject } from '../context/ProjectContext';
+import { usaPlanos } from '../data/planos';
+import PlanosView from './PlanosView';
 
 // Leaflet default icon SVG fallback (eliminates 404 asset errors in Vite)
 const defaultIconSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="25" height="41" viewBox="0 0 25 41"><path fill="%232563eb" stroke="%231d4ed8" stroke-width="1.5" d="M12.5 0C5.6 0 0 5.6 0 12.5C0 21.9 12.5 41 12.5 41C12.5 41 25 21.9 25 12.5C25 5.6 19.4 0 12.5 0Z"/><circle cx="12.5" cy="12.5" r="5.5" fill="%23ffffff"/></svg>`;
@@ -24,7 +27,13 @@ const GoogleMapsLogo = ({ size = 16 }) => (
   </svg>
 );
 
-export default function MapView({ 
+// En proyectos de edificio (config.planos) los frentes se ven sobre las plantas, no en el mapa
+export default function MapView(props) {
+  const project = useProject();
+  return usaPlanos(project) ? <PlanosView {...props} /> : <GeoMapView {...props} />;
+}
+
+function GeoMapView({ 
   frentes = [], 
   activeFrenteId = null, 
   onFrenteSelect = () => {}, 

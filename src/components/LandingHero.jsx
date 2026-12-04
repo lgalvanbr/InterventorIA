@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Layers, MapPin, FileText } from 'lucide-react';
 import { frenteReportDays } from '../data/reportCoverage';
 import { useProject } from '../context/ProjectContext';
+import { usaPlanos } from '../data/planos';
 import { BrandName } from './BrandName';
 import WeekPicker from './WeekPicker';
 
@@ -146,7 +147,7 @@ export default function LandingHero({
 
       <div className="landing-hero-foot">
         <p className="landing-legend">
-          Cada barra es un tramo (CIV) con su % de avance físico:
+          {usaPlanos(project) ? 'Cada barra es un nivel del edificio' : 'Cada barra es un tramo (CIV)'} con su % de avance físico:
           {[...PROGRESS_BANDS].reverse().map(b => (
             <span key={b.min} className="legend-band"><span className="legend-swatch" style={{ background: b.color }} aria-hidden="true" />{b.label}</span>
           ))}
@@ -158,7 +159,7 @@ export default function LandingHero({
               <Layers size={15} /> Tarjetas
             </button>
             <button type="button" aria-pressed={viewMode === 'map'} onClick={() => onViewModeChange('map')}>
-              <MapPin size={15} /> Mapa
+              <MapPin size={15} /> {usaPlanos(project) ? 'Planos' : 'Mapa'}
             </button>
           </div>
           <button type="button" className="landing-secondary" onClick={onCopyMonth}>

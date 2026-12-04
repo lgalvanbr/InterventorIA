@@ -1,0 +1,147 @@
+// Proyecto 2: Edificio Pedro A. López (Bogotá). Un edificio patrimonial: los frentes son sus niveles.
+//
+// El registro fotográfico del estado del edificio (fichas EPAL-CRL-RGF-PAT-002, exportadas de Revit)
+// vive en su propia app, epal-fichas; esta configuración la enlaza (fichas.url) y cada frente abre
+// las fichas de su nivel (fichaInicial). Las plantas clave de cada nivel (public/proyectos/pedroa/planos)
+// reemplazan el mapa geográfico: cada frente se ubica en su planta (nivelPlano).
+//
+// Datos del contrato tomados del cronograma general del consultor (EPAL-PRG-CRO_PTD-002 V3.0,
+// corte 01/12/2026): consultoría de estudios y diseños para la restauración del edificio,
+// contratante MADR, del 14/09/2026 al 27/07/2027 (42,2 semanas, con el otrosí de prórroga).
+//
+// POR DEFINIR: número del contrato, nombre y dominio de correo del consultor, datos y dominio
+// de la interventoría, plazo contractual de respuesta a oficios y la ubicación exacta en el mapa.
+
+const LAT = '4.601600';
+const LNG = '-74.074200';
+
+const nivel = (frenteNumber, eje, nivelPlano, fichaInicial, fichas, fotos, espacios) => ({
+  civ: '',
+  eje,
+  desde: '',
+  hasta: '',
+  area: 0,
+  lat: LAT,
+  lng: LNG,
+  status: 'al-dia',
+  progress: 0,
+  plannedProgress: 0,
+  supervisor: '',
+  tipoIntervencion: 'Nivel',
+  frenteNumber,
+  alias: eje,
+  fichaInicial,
+  nivelPlano,
+  totalBudget: 0,
+  executedBudget: 0,
+  description: espacios
+    ? `${eje} · ${espacios} espacios · ${fichas} fichas · ${fotos} fotos de registro`
+    : `${eje} · ${fichas} fichas temáticas · ${fotos} fotos de registro`
+});
+
+// Conteos tomados de las fichas (data.json de epal-fichas, 214 láminas)
+const NIVELES_RAW = [
+  nivel(1, 'Sótano', 'SOTANO', 'F007', 47, 281, 40),
+  nivel(2, 'Piso 1', 'PISO 01', 'F001', 43, 257, 37),
+  nivel(3, 'Piso 2', 'PISO 02', 'F082', 36, 213, 31),
+  nivel(4, 'Piso 3', 'PISO 03', 'F114', 35, 207, 30),
+  nivel(5, 'Piso 4', 'PISO 04', 'F145', 16, 89, 11),
+  nivel(6, 'Piso 5', 'PISO 05', 'F158', 15, 88, 12),
+  nivel(7, 'Piso 6', '', 'F190', 3, 14, 0),
+  nivel(8, 'Cubierta', 'CUBIERTA', 'F171', 11, 66, 10)
+];
+
+export const PEDROA_CONFIG = {
+  id: 'pedroa',
+  nombre: 'Edificio Pedro A. López',
+  ubicacion: 'Avenida Jiménez, centro de Bogotá D.C.',
+  contratante: 'MADR',
+  marca: {
+    nombre: 'Interventoría Edificio Pedro A. López',
+    nombreCorto: 'EPAL',
+    color: '#7a3b1e'
+  },
+  correspondencia: {
+    // Días hábiles para responder un oficio (por confirmar con el contrato de interventoría)
+    plazoDiasHabiles: 5,
+    // Acta de inicio de la interventoría (hito 1.7 del cronograma): lo anterior queda como histórico
+    inicioSeguimiento: '2026-11-23',
+    // MADR (contratante), Ministerio de las Culturas e ICANH (aprobaciones de terceros)
+    dominiosEntidad: ['minagricultura.gov.co', 'mincultura.gov.co', 'icanh.gov.co'],
+    // Consultor: agregar su dominio o correos cuando se confirmen
+    dominiosContratista: [],
+    // Gmail (Apps Script): este proyecto tiene su propia cuenta de correo, separada de la de
+    // Usaquén, así que se envía todo su buzón (sin filtro). Si algún día comparte buzón con otro
+    // proyecto, aquí va una búsqueda de Gmail, p. ej. '{"Pedro A. López" EPAL minagricultura.gov.co}'.
+    filtroGmail: '',
+    // Histórico desde el inicio del contrato de consultoría
+    fechaHistorico: '2026/09/14',
+    // Dominio de la interventoría (sus correos cuentan como enviados); vacío = solo la cuenta propia
+    dominioPropio: '',
+    // Componentes de una consultoría de estudios y diseños patrimoniales (gana la primera regla que
+    // coincida; si ninguna, "Técnico")
+    componentes: [
+      { nombre: 'Contractual', palabras: ['otrosí', 'otrosi', 'prórroga', 'prorroga', 'póliza', 'poliza', 'pólizas', 'polizas', 'liquidación', 'liquidacion', 'acta de inicio', 'suspensión', 'suspension', 'reprogramación', 'reprogramacion'] },
+      { nombre: 'Financiero', palabras: ['cuenta de cobro', 'factura', 'pago', 'pagos', 'desembolso', 'hito de pago'] },
+      { nombre: 'Patrimonio y trámites', palabras: ['ministerio de las culturas', 'mincultura', 'icanh', 'arqueología', 'arqueologia', 'arqueológica', 'arqueologica', 'curaduría', 'curaduria', 'licencia de construcción', 'licencia de construccion', 'valoración patrimonial', 'valoracion patrimonial', 'bic', 'bienes muebles'] },
+      { nombre: 'Estructural y geotecnia', palabras: ['estructural', 'vulnerabilidad', 'sísmica', 'sismica', 'reforzamiento', 'núcleo', 'núcleos', 'nucleo', 'nucleos', 'ensayo', 'ensayos', 'extracción', 'extracciones', 'extraccion', 'regata', 'regatas', 'geotecnia', 'geotécnico', 'geotecnico', 'sondeo', 'apique', 'apiques', 'plan de exploración', 'plan de exploracion'] },
+      { nombre: 'Arquitectura y BIM', palabras: ['arquitectónico', 'arquitectonico', 'bim', 'levantamiento', 'topográfico', 'topografico', 'nube de puntos', 'programa de necesidades', 'adecuación funcional', 'adecuacion funcional', 'bioclimática', 'bioclimatica', 'paisajístico', 'paisajistico', 'señalética', 'senaletica', 'fichas'] },
+      { nombre: 'Instalaciones', palabras: ['eléctricas', 'electricas', 'hidrosanitarias', 'hidráulicas', 'hidraulicas', 'redes', 'aire acondicionado', 'iluminación', 'iluminacion', 'humedades', 'inundabilidad'] },
+      { nombre: 'SST', palabras: ['sst', 'seguridad social', 'arl', 'seguridad y salud'] }
+    ]
+  },
+  interventoria: {
+    consorcio: '',
+    contrato: ''
+  },
+  calendario: {
+    // Semanas de lunes a domingo desde el acta de inicio de la interventoría (lunes 23/11/2026)
+    numeroPrimeraSemana: 1,
+    fechaInicioPrimeraSemana: '2026-11-23'
+  },
+  // Cronograma general del consultor (por cargar como datos: avance programado vs. ejecutado)
+  cronograma: {
+    codigo: 'EPAL-PRG-CRO_PTD-002',
+    version: 'V3.0',
+    corte: '2026-12-01',
+    inicio: '2026-09-14',
+    fin: '2027-07-27',
+    avanceFisico: 28
+  },
+  // Planos por nivel (plantas clave de las fichas): reemplazan el mapa geográfico en toda la app
+  planos: {
+    url: '/proyectos/pedroa/planos/planos.json'
+  },
+  // Registro fotográfico por niveles: se ve dentro de InterventorIA (vista Fichas fotográficas y
+  // fotos del espacio en los planos). Los datos se generan con scripts/proyectos/pedroa_fichas.py;
+  // las imágenes se sirven desde el despliegue de epal-fichas (privado, no indexable).
+  fichas: {
+    datos: '/proyectos/pedroa/fichas/fichas.json',
+    imagenes: 'https://pipeline-six-omega.vercel.app/',
+    url: 'https://pipeline-six-omega.vercel.app/',
+    titulo: 'Fichas de registro fotográfico',
+    codigo: 'EPAL-CRL-RGF-PAT-002',
+    resumen: '214 láminas · 167 espacios · 1.215 fotos'
+  },
+  contratos: [
+    {
+      id: 'project_1',
+      nombre: 'Consultoría de estudios y diseños para la restauración del Edificio Pedro A. López',
+      nombreCorto: 'Edificio',
+      etiquetaFrentes: 'Edificio',
+      sigla: 'PA',
+      numero: '',
+      contratista: '', // consultor: por confirmar
+      prefijo: 'f_pa',
+      numeroInicial: 1,
+      // Valor de la consultoría según el cronograma general
+      presupuestoObra: 3070943501,
+      presupuestoInterventoria: 0,
+      // 14/09/2026 a 27/07/2027 (42,2 semanas)
+      duracionMeses: 10.4,
+      avanceProgramado: 0,
+      descripcion: 'Estudios preliminares, diagnóstico y diseños (arquitectónico, estructural, instalaciones y bienes muebles), radicación ante el Ministerio de las Culturas y licenciamiento del Edificio Pedro A. López. El seguimiento se hace por niveles, con el registro fotográfico de cada espacio.',
+      frentes: NIVELES_RAW
+    }
+  ]
+};

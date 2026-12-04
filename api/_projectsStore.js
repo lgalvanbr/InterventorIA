@@ -1,15 +1,16 @@
 // Configuración de proyectos (contratos, frentes, marca, calendario).
 //
-// Supabase: fila "proyecto__<id>" en weekly_reports. El proyecto Usaquén tiene además una
-// configuración por defecto en el código (src/data/proyectos/usaquen.js) que se usa mientras
+// Supabase: fila "proyecto__<id>" en weekly_reports. Los proyectos Usaquén y Pedro A. López tienen además una
+// configuración por defecto en el código (src/data/proyectos/) que se usa mientras
 // no se haya guardado una versión editada.
 // Local (sin SUPABASE_KEY): archivo src/data/proyectos.local.json.
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { USAQUEN_CONFIG } from '../src/data/proyectos/usaquen.js';
+import { PEDROA_CONFIG } from '../src/data/proyectos/pedroa.js';
 import { validateProjectConfig } from '../src/data/projectConfig.js';
 
-const BUILT_IN = { [USAQUEN_CONFIG.id]: USAQUEN_CONFIG };
+const BUILT_IN = { [USAQUEN_CONFIG.id]: USAQUEN_CONFIG, [PEDROA_CONFIG.id]: PEDROA_CONFIG };
 const LOCAL_FILE = fileURLToPath(new URL('../src/data/proyectos.local.json', import.meta.url));
 const rowId = (id) => `proyecto__${id}`;
 

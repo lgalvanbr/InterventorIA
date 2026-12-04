@@ -22,6 +22,7 @@ import StaticMapThumbnail from './StaticMapThumbnail';
 import L from 'leaflet';
 import { storageKey } from '../data/projectSession';
 import { useProject } from '../context/ProjectContext';
+import { usaPlanos } from '../data/planos';
 import { BrandLogoFull } from './BrandName';
 
 
@@ -39,6 +40,7 @@ L.Marker.prototype.options.icon = DefaultIcon;
 
 // Mini Static Map component for each frente card (High fidelity with Esri & Web Mercator)
 function MiniFrenteMap({ lat, lng, frenteId }) {
+  const conPlanos = usaPlanos(useProject());
   return (
     <div className="w-full h-36 rounded-lg border border-slate-200 overflow-hidden shadow-2xs bg-slate-100 relative group cursor-pointer">
       <StaticMapThumbnail 
@@ -49,10 +51,11 @@ function MiniFrenteMap({ lat, lng, frenteId }) {
         height={144} 
         className="group-hover:scale-105 transition-transform duration-300"
         alt={`Mapa Frente ${frenteId}`} 
+        frenteId={frenteId}
       />
       <div className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center no-print pointer-events-none">
         <span className="bg-white/95 text-slate-900 text-[10px] font-black px-2.5 py-1 rounded-md shadow-sm border border-slate-200">
-          Ubicación Georreferenciada
+          {conPlanos ? 'Planta del nivel' : 'Ubicación Georreferenciada'}
         </span>
       </div>
     </div>
@@ -92,6 +95,7 @@ const MONTH_STRIP_LIMIT = 10;
 
 export default function Dashboard({ projects = [], onSelectProject, onAddProject: _onAddProject, isContractorMode, weeklyReports = [], onNavigateToReports }) {
   const project = useProject();
+  const conPlanos = usaPlanos(project);
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState('grid'); // 'grid' or 'map'
   const [contractFilter, setContractFilter] = useState('all'); // 'all' o el prefijo del contrato (f_mv, f_ep, ...)
@@ -811,10 +815,10 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
               className={`flex-1 sm:flex-initial p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 text-xs font-bold ${
                 viewMode === 'map' ? 'bg-white text-primary shadow-xs' : 'text-slate-500 hover:text-slate-800'
               }`}
-              title="Vista en Mapa"
+              title={usaPlanos(project) ? 'Vista en planos' : 'Vista en Mapa'}
             >
               <MapPin size={14} />
-              <span>Mapa</span>
+              <span>{usaPlanos(project) ? 'Planos' : 'Mapa'}</span>
             </button>
           </div>
         </div>
@@ -1090,7 +1094,7 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
                     <div>
                       <div className="flex items-center gap-2 flex-wrap mb-1">
                         <h3 className="font-headline font-black text-slate-900 text-lg leading-tight uppercase">
-                          {frente.alias ? frente.alias : `FRENTE ${frente.frente}`} — CIV {frente.civ}
+                          {frente.alias ? frente.alias : `FRENTE ${frente.frente}`}{frente.civ ? ` — CIV ${frente.civ}` : ''}
                         </h3>
                         {frente.prioridad === 'Emergencia' && (
                           <span className="bg-rose-600 text-white text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full shadow-xs flex items-center gap-1">
@@ -1139,11 +1143,11 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
                   <hr className="border-slate-100 mb-5" />
 
                   {/* Side-by-Side Cards Grid (mockup style) */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-                    {/* Left Card: Ubicación Georreferenciada */}
+                  <div className={`grid grid-cols-1 gap-5 mb-5 ${conPlanos ? '' : 'md:grid-cols-2'}`}>
+                    {/* Left Card: Ubicación Georreferenciada (planta del nivel en edificios) */}
                     <div className="border border-slate-200 rounded-xl p-4 flex flex-col bg-white">
                       <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 text-center">
-                        UBICACIÓN GEORREFERENCIADA
+                        {conPlanos ? 'PLANTA DEL NIVEL' : 'UBICACIÓN GEORREFERENCIADA'}
                       </h4>
                       
                       {/* Map Container */}
@@ -1151,10 +1155,11 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
                       
                       {/* Coordenadas Footer */}
                       <div className="text-[10px] font-black text-slate-700 text-center mt-3 uppercase tracking-wider font-mono">
-                        COORDENADAS: {parseFloat(frente.latitude || 0).toFixed(5)}, {parseFloat(frente.longitude || 0).toFixed(5)}
+                        {conPlanos ? frente.description : `COORDENADAS: ${parseFloat(frente.latitude || 0).toFixed(5)}, ${parseFloat(frente.longitude || 0).toFixed(5)}`}
                       </div>
                     </div>
 
+                    {!conPlanos && (<>
                     {/* Right Card: Perfil de Estructura del Suelo */}
                     <div className="border border-slate-200 rounded-xl p-4 flex flex-col bg-white">
                       <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 text-center">
@@ -1244,6 +1249,7 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
                         ESTRUCTURA DE PAVIMENTO APROBADA
                       </div>
                     </div>
+                    </>)}
                   </div>
 
                   {/* Physical Progress indicator */}
@@ -1550,7 +1556,7 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
                     isAct ? 'bg-emerald-50/50 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75'
                   }`}>
                     <div>
-                      <span className="text-xs font-black text-slate-800">Frente {f.frente} • CIV {f.civ}</span>
+                      <span className="text-xs font-black text-slate-800">{f.civ ? `Frente ${f.frente} • CIV ${f.civ}` : (f.alias || `Frente ${f.frente}`)}</span>
                       <p className="text-[10px] text-slate-500 font-semibold truncate max-w-[280px]">{f.eje}</p>
                     </div>
                     <button

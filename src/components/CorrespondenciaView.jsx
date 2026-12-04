@@ -10,10 +10,10 @@ import {
   DEFAULT_PLAZO_DIAS_HABILES,
   safeUrl,
   classifyComponente,
-  autoRespuestaLabel
+  autoRespuestaLabel,
+  reglasComponente,
+  nombresComponentes
 } from '../data/correspondencia';
-
-const COMPONENTES = ['Técnico', 'Ambiental', 'Financiero', 'SST', 'Social'];
 
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const shortDate = (iso) => {
@@ -65,6 +65,9 @@ const timeAgo = (iso) => {
 
 export default function CorrespondenciaView({ projects = [], isContractorMode }) {
   const project = useProject();
+  // Componentes del proyecto (obra vial por defecto; reglas propias en config.correspondencia.componentes)
+  const reglas = useMemo(() => reglasComponente(project), [project]);
+  const COMPONENTES = useMemo(() => nombresComponentes(project), [project]);
   const plazoDias = project?.correspondencia?.plazoDiasHabiles || DEFAULT_PLAZO_DIAS_HABILES;
   const [doc, setDoc] = useState(null);
   const [error, setError] = useState('');
@@ -97,9 +100,9 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
   }), [project]);
 
   const items = useMemo(
-    () => withComputedStatus(doc?.items || [], { hoy, plazoDias, hints, inicioSeguimiento: project?.correspondencia?.inicioSeguimiento || '' })
+    () => withComputedStatus(doc?.items || [], { hoy, plazoDias, hints, reglas, inicioSeguimiento: project?.correspondencia?.inicioSeguimiento || '' })
       .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
-    [doc, hoy, plazoDias, hints]
+    [doc, hoy, plazoDias, hints, reglas, project]
   );
 
   const counts = useMemo(() => ({
@@ -274,7 +277,7 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
         />
       )}
       {modal === 'importar' && <ImportModal onClose={() => setModal(null)} onImport={(rows) => save(rows, { fuente: 'excel' })} />}
-      {modal === 'conectar' && <ConnectModal onClose={() => setModal(null)} projectName={project?.nombre} />}
+      {modal === 'conectar' && <ConnectModal onClose={() => setModal(null)} projectName={project?.nombre} correspondencia={project?.correspondencia} />}
       {modal === 'informe' && <ReportModal items={items} onClose={() => setModal(null)} />}
       {modal === 'nuevo' && (
         <NewItemModal
@@ -323,9 +326,12 @@ function PanelHeader({ title, subtitle, onClose }) {
 const fieldCls = 'w-full rounded-lg border-slate-300 text-sm';
 
 function DetailPanel({ item, frentes, readOnly, onClose, onSave }) {
+  const project = useProject();
+  const reglas = reglasComponente(project);
+  const COMPONENTES = nombresComponentes(project);
   const [form, setForm] = useState({
     parte: item.parte,
-    componente: item.componente || classifyComponente(item.asunto, item.cuerpo),
+    componente: item.componente || classifyComponente(item.asunto, item.cuerpo, reglas),
     requiereRespuesta: item.requiereRespuesta,
     fechaLimite: item.fechaLimite || '',
     frentes: item.frentes || [],
@@ -410,7 +416,7 @@ function DetailPanel({ item, frentes, readOnly, onClose, onSave }) {
               </label>
               <label className="flex flex-col gap-1 col-span-2"><span className="text-slate-600">Componente</span>
                 <select value={form.componente} onChange={(e) => set('componente', e.target.value)} className={fieldCls}>
-                  {[...new Set([form.componente, ...COMPONENTES, ...COMPONENTES.map(c => `${c} / Tránsito`)])].map(c => <option key={c} value={c}>{c}</option>)}
+                  {[...new Set([form.componente, ...COMPONENTES, ...(reglas ? [] : COMPONENTES.map(c => `${c} / Tránsito`))])].map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
               </label>
             </div>
@@ -563,11 +569,31 @@ const PRODUCTION_ORIGIN = 'https://interventor-ia.vercel.app';
 const isPrivateHost = (host) =>
   host === 'localhost' || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host) || host.endsWith('.local');
 
-function ConnectModal({ onClose, projectName }) {
+// Texto seguro dentro de una cadena '...' de Apps Script
+const gsString = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+// Código de Apps Script con la dirección y los ajustes de Gmail del proyecto
+function appsScriptFor(endpoint, corr = {}) {
+  let script = appsScriptTemplate.replace('__URL_INGESTA__', endpoint);
+  if (corr.dominioPropio !== undefined) {
+    script = script.replace("var IA_DOMINIO_PROPIO = 'incolta';", `var IA_DOMINIO_PROPIO = '${gsString(corr.dominioPropio)}';`);
+  }
+  if (corr.fechaHistorico) {
+    script = script.replace("var IA_FECHA_HISTORICO = '2026/01/01';", `var IA_FECHA_HISTORICO = '${gsString(corr.fechaHistorico)}';`);
+  }
+  if (corr.filtroGmail) {
+    script = script.replace("var IA_FILTRO = '';", `var IA_FILTRO = '${gsString(corr.filtroGmail)}';`);
+  }
+  return script;
+}
+
+function ConnectModal({ onClose, projectName, correspondencia = {} }) {
   const isPrivate = isPrivateHost(window.location.hostname);
   const origin = isPrivate ? PRODUCTION_ORIGIN : window.location.origin;
   const endpoint = `${origin}/api/correspondencia/ingesta?proyecto=${CURRENT_PROJECT_ID}`;
-  const script = appsScriptTemplate.replace('__URL_INGESTA__', endpoint);
+  const script = appsScriptFor(endpoint, correspondencia);
+  // Proyectos adicionales: un proyecto de Apps Script aparte, así sus funciones y horarios no se cruzan
+  const otroProyecto = CURRENT_PROJECT_ID !== 'usaquen';
   return (
     <Overlay onClose={onClose} label="Conectar Gmail">
       <PanelHeader title="Conectar Gmail" subtitle={`Envía cada correo (con su contenido) a la correspondencia de “${projectName}”.`} onClose={onClose} />
@@ -578,12 +604,26 @@ function ConnectModal({ onClose, projectName }) {
           </p>
         )}
         <ol className="list-decimal pl-5 flex flex-col gap-1.5">
-          <li>Abre tu proyecto de Apps Script (el que hoy arma la hoja de oficios).</li>
-          <li><strong>Archivo → Nuevo → Script</strong>, llámalo <code>InterventorIA</code> y pega este código. Tu código actual no se modifica.</li>
+          {otroProyecto ? (
+            <>
+              <li>Entra a <strong>script.google.com</strong> con la cuenta de Gmail que recibe los correos y crea un <strong>proyecto nuevo</strong> llamado <code>InterventorIA – {projectName}</code>. Usa uno aparte por cada proyecto de InterventorIA para que no se crucen.</li>
+              <li>Borra el contenido del archivo <code>Código.gs</code> y pega este código.</li>
+            </>
+          ) : (
+            <>
+              <li>Abre tu proyecto de Apps Script (el que hoy arma la hoja de oficios).</li>
+              <li><strong>Archivo → Nuevo → Script</strong>, llámalo <code>InterventorIA</code> y pega este código. Tu código actual no se modifica.</li>
+            </>
+          )}
           <li>Ejecuta <code>cargarHistoricoInterventorIA</code> y acepta los permisos. Si el registro dice “Faltan correos”, ejecútala de nuevo.</li>
           <li>En <strong>Configuración del proyecto</strong> (engranaje) verifica que la zona horaria sea <code>America/Bogota</code>.</li>
           <li>Ejecuta <code>programarSincronizacion</code>: los correos se actualizan solos todos los días a las 6:00 a. m. y 6:00 p. m. Para actualizar a mano, ejecuta <code>sincronizarInterventorIA</code>.</li>
         </ol>
+        {correspondencia.filtroGmail && (
+          <p role="note" className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            Solo se envían los correos que coinciden con la búsqueda de Gmail del proyecto: <code className="break-all">{correspondencia.filtroGmail}</code>. Pruébala antes en el buscador de Gmail; se cambia en <code>IA_FILTRO</code>.
+          </p>
+        )}
         <p>
           Usa los mismos filtros de correos automáticos de tu script. Reenviar correos ya cargados no los duplica ni cambia lo que edites aquí.
           El componente, los radicados, la respuesta y el vencimiento (“Vence dd/mm/aaaa”) se calculan en InterventorIA y se pueden corregir en el detalle.
