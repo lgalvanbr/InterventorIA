@@ -70,9 +70,10 @@ export const PEDROA_CONFIG = {
     dominiosEntidad: ['minagricultura.gov.co', 'mincultura.gov.co', 'icanh.gov.co'],
     // Consultor: agregar su dominio o correos cuando se confirmen
     dominiosContratista: [],
-    // Gmail (Apps Script): correos de este proyecto en un buzón compartido con otros proyectos.
-    // Sintaxis de búsqueda de Gmail; {a b} = a O b.
-    filtroGmail: '{"Pedro A. López" "Pedro A. Lopez" "Pedro A López" "Pedro Lopez" EPAL minagricultura.gov.co}',
+    // Gmail (Apps Script): este proyecto tiene su propia cuenta de correo, separada de la de
+    // Usaquén, así que se envía todo su buzón (sin filtro). Si algún día comparte buzón con otro
+    // proyecto, aquí va una búsqueda de Gmail, p. ej. '{"Pedro A. López" EPAL minagricultura.gov.co}'.
+    filtroGmail: '',
     // Histórico desde el inicio del contrato de consultoría
     fechaHistorico: '2026/09/14',
     // Dominio de la interventoría (sus correos cuentan como enviados); vacío = solo la cuenta propia
