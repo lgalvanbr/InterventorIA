@@ -5,9 +5,12 @@
 // las fichas de su nivel (fichaInicial). Las plantas clave de cada nivel (public/proyectos/pedroa/planos)
 // reemplazan el mapa geográfico: cada frente se ubica en su planta (nivelPlano).
 //
-// POR DEFINIR (se completan en Configuración o en este archivo): número y objeto del contrato,
-// contratista, interventoría, presupuestos, plazo, inicio de la semana 1 y dominios de correo.
-// La ubicación en el mapa es aproximada (Av. Jiménez, centro de Bogotá): verificarla.
+// Datos del contrato tomados del cronograma general del consultor (EPAL-PRG-CRO_PTD-002 V3.0,
+// corte 01/12/2026): consultoría de estudios y diseños para la restauración del edificio,
+// contratante MADR, del 14/09/2026 al 27/07/2027 (42,2 semanas, con el otrosí de prórroga).
+//
+// POR DEFINIR: número del contrato, nombre y dominio de correo del consultor, datos y dominio
+// de la interventoría, plazo contractual de respuesta a oficios y la ubicación exacta en el mapa.
 
 const LAT = '4.601600';
 const LNG = '-74.074200';
@@ -52,26 +55,57 @@ export const PEDROA_CONFIG = {
   id: 'pedroa',
   nombre: 'Edificio Pedro A. López',
   ubicacion: 'Avenida Jiménez, centro de Bogotá D.C.',
-  contratante: '',
+  contratante: 'MADR',
   marca: {
     nombre: 'Interventoría Edificio Pedro A. López',
     nombreCorto: 'EPAL',
     color: '#7a3b1e'
   },
   correspondencia: {
+    // Días hábiles para responder un oficio (por confirmar con el contrato de interventoría)
     plazoDiasHabiles: 5,
-    inicioSeguimiento: '2026-11-01',
-    dominiosEntidad: [],
-    dominiosContratista: []
+    // Acta de inicio de la interventoría (hito 1.7 del cronograma): lo anterior queda como histórico
+    inicioSeguimiento: '2026-11-23',
+    // MADR (contratante), Ministerio de las Culturas e ICANH (aprobaciones de terceros)
+    dominiosEntidad: ['minagricultura.gov.co', 'mincultura.gov.co', 'icanh.gov.co'],
+    // Consultor: agregar su dominio o correos cuando se confirmen
+    dominiosContratista: [],
+    // Gmail (Apps Script): correos de este proyecto en un buzón compartido con otros proyectos.
+    // Sintaxis de búsqueda de Gmail; {a b} = a O b.
+    filtroGmail: '{"Pedro A. López" "Pedro A. Lopez" "Pedro A López" "Pedro Lopez" EPAL minagricultura.gov.co}',
+    // Histórico desde el inicio del contrato de consultoría
+    fechaHistorico: '2026/09/14',
+    // Dominio de la interventoría (sus correos cuentan como enviados); vacío = solo la cuenta propia
+    dominioPropio: '',
+    // Componentes de una consultoría de estudios y diseños patrimoniales (gana la primera regla que
+    // coincida; si ninguna, "Técnico")
+    componentes: [
+      { nombre: 'Contractual', palabras: ['otrosí', 'otrosi', 'prórroga', 'prorroga', 'póliza', 'poliza', 'pólizas', 'polizas', 'liquidación', 'liquidacion', 'acta de inicio', 'suspensión', 'suspension', 'reprogramación', 'reprogramacion'] },
+      { nombre: 'Financiero', palabras: ['cuenta de cobro', 'factura', 'pago', 'pagos', 'desembolso', 'hito de pago'] },
+      { nombre: 'Patrimonio y trámites', palabras: ['ministerio de las culturas', 'mincultura', 'icanh', 'arqueología', 'arqueologia', 'arqueológica', 'arqueologica', 'curaduría', 'curaduria', 'licencia de construcción', 'licencia de construccion', 'valoración patrimonial', 'valoracion patrimonial', 'bic', 'bienes muebles'] },
+      { nombre: 'Estructural y geotecnia', palabras: ['estructural', 'vulnerabilidad', 'sísmica', 'sismica', 'reforzamiento', 'núcleo', 'núcleos', 'nucleo', 'nucleos', 'ensayo', 'ensayos', 'extracción', 'extracciones', 'extraccion', 'regata', 'regatas', 'geotecnia', 'geotécnico', 'geotecnico', 'sondeo', 'apique', 'apiques', 'plan de exploración', 'plan de exploracion'] },
+      { nombre: 'Arquitectura y BIM', palabras: ['arquitectónico', 'arquitectonico', 'bim', 'levantamiento', 'topográfico', 'topografico', 'nube de puntos', 'programa de necesidades', 'adecuación funcional', 'adecuacion funcional', 'bioclimática', 'bioclimatica', 'paisajístico', 'paisajistico', 'señalética', 'senaletica', 'fichas'] },
+      { nombre: 'Instalaciones', palabras: ['eléctricas', 'electricas', 'hidrosanitarias', 'hidráulicas', 'hidraulicas', 'redes', 'aire acondicionado', 'iluminación', 'iluminacion', 'humedades', 'inundabilidad'] },
+      { nombre: 'SST', palabras: ['sst', 'seguridad social', 'arl', 'seguridad y salud'] }
+    ]
   },
   interventoria: {
     consorcio: '',
     contrato: ''
   },
   calendario: {
-    // Semanas de sábado a viernes; provisional: la semana 1 empieza el sábado anterior a las fichas (14/10/2026)
+    // Semanas de lunes a domingo desde el acta de inicio de la interventoría (lunes 23/11/2026)
     numeroPrimeraSemana: 1,
-    fechaInicioPrimeraSemana: '2026-10-10'
+    fechaInicioPrimeraSemana: '2026-11-23'
+  },
+  // Cronograma general del consultor (por cargar como datos: avance programado vs. ejecutado)
+  cronograma: {
+    codigo: 'EPAL-PRG-CRO_PTD-002',
+    version: 'V3.0',
+    corte: '2026-12-01',
+    inicio: '2026-09-14',
+    fin: '2027-07-27',
+    avanceFisico: 28
   },
   // Planos por nivel (plantas clave de las fichas): reemplazan el mapa geográfico en toda la app
   planos: {
@@ -87,19 +121,21 @@ export const PEDROA_CONFIG = {
   contratos: [
     {
       id: 'project_1',
-      nombre: 'Intervención del Edificio Pedro A. López',
+      nombre: 'Consultoría de estudios y diseños para la restauración del Edificio Pedro A. López',
       nombreCorto: 'Edificio',
       etiquetaFrentes: 'Edificio',
       sigla: 'PA',
       numero: '',
-      contratista: '',
+      contratista: '', // consultor: por confirmar
       prefijo: 'f_pa',
       numeroInicial: 1,
-      presupuestoObra: 0,
+      // Valor de la consultoría según el cronograma general
+      presupuestoObra: 3070943501,
       presupuestoInterventoria: 0,
-      duracionMeses: 0,
+      // 14/09/2026 a 27/07/2027 (42,2 semanas)
+      duracionMeses: 10.4,
       avanceProgramado: 0,
-      descripcion: 'Seguimiento por niveles del Edificio Pedro A. López, con el registro fotográfico del estado de cada espacio.',
+      descripcion: 'Estudios preliminares, diagnóstico y diseños (arquitectónico, estructural, instalaciones y bienes muebles), radicación ante el Ministerio de las Culturas y licenciamiento del Edificio Pedro A. López. El seguimiento se hace por niveles, con el registro fotográfico de cada espacio.',
       frentes: NIVELES_RAW
     }
   ]
