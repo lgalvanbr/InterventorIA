@@ -5,8 +5,27 @@ import { Layers, AlertTriangle, FileText, Info, Search, Upload, ExternalLink, He
 import { compressImage, uploadPhotoResiliently } from '../utils/imageCompressor';
 import { storageKey } from '../data/projectSession';
 import { useProject } from '../context/ProjectContext';
+import { usaPlanos } from '../data/planos';
+import PlanThumbnail from './PlanThumbnail';
 
-function MiniMap({ latitude, longitude, status }) {
+// En proyectos de edificio: planta del nivel del frente en lugar del mapa
+function MiniMap(props) {
+  const project = useProject();
+  if (!usaPlanos(project)) return <GeoMiniMap {...props} />;
+  return (
+    <div className="bg-white border border-slate-200 rounded-lg p-5">
+      <h4 className="font-bold text-slate-700 text-xs uppercase tracking-wider mb-3 flex items-center gap-1.5 border-b border-slate-100 pb-2">
+        <span className="material-symbols-outlined text-primary text-lg">floor</span>
+        Planta del nivel
+      </h4>
+      <div className="w-full h-44 rounded border border-slate-200 overflow-hidden">
+        <PlanThumbnail frenteId={props.frenteId} />
+      </div>
+    </div>
+  );
+}
+
+function GeoMiniMap({ latitude, longitude, status }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const markerRef = useRef(null);
@@ -628,6 +647,7 @@ export default function FrentesControl({ projects, designOverrides, onUpdateDesi
                     longitude={activeFrente.longitude}
                     status={activeFrente.status}
                     civ={activeFrente.civ}
+                    frenteId={activeFrente.id}
                   />
                 )}
 

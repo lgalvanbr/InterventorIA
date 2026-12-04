@@ -10,6 +10,7 @@ import { generateMonthlyBitacoraText, getReportMonthKey, getReportMonthLabel } f
 import { optimizePhotoListForPrint } from '../utils/printOptimizer';
 import StaticMapThumbnail from './StaticMapThumbnail';
 import { useProject } from '../context/ProjectContext';
+import { usaPlanos } from '../data/planos';
 import { BrandLogoFull } from './BrandName';
 
 const getIaCommentForFrente = (consolidadoIa, frenteNumber) => {
@@ -47,6 +48,7 @@ const PrintFrenteCard = ({
     activePhotos = activePhotos.slice(0, maxPhotos);
   }
   
+  const conPlanos = usaPlanos(useProject());
   const originalFrente = allFrentes?.find(o => o.id === frente.id);
   const lat = originalFrente?.latitude || frente?.latitude || '4.76902';
   const lng = originalFrente?.longitude || frente?.longitude || '-74.02863';
@@ -162,14 +164,16 @@ const PrintFrenteCard = ({
             <div className="bg-slate-50 p-2 rounded border border-slate-200 flex flex-col gap-1 justify-between print:w-1/2">
               <p className="font-black text-slate-750 uppercase tracking-wider text-[8px] flex items-center gap-1">
                 <span className="material-symbols-outlined text-[10px] text-slate-400">location_on</span>
-                Ubicación Georreferenciada
+                {conPlanos ? `Planta del nivel ${frente.alias || ''}` : 'Ubicación Georreferenciada'}
               </p>
               <div className="w-full h-[130px] overflow-hidden rounded border border-slate-250 relative bg-slate-100">
-                <StaticMapThumbnail lat={lat} lng={lng} zoom={15} width={320} height={130} />
+                <StaticMapThumbnail lat={lat} lng={lng} zoom={15} width={320} height={130} frenteId={frente.id} />
               </div>
-              <div className="text-[8px] font-bold text-slate-500 text-center font-mono">
-                COORDENADAS: {parseFloat(lat).toFixed(5)}, {parseFloat(lng).toFixed(5)}
-              </div>
+              {!conPlanos && (
+                <div className="text-[8px] font-bold text-slate-500 text-center font-mono">
+                  COORDENADAS: {parseFloat(lat).toFixed(5)}, {parseFloat(lng).toFixed(5)}
+                </div>
+              )}
             </div>
 
             {/* Perfil de Suelo/Pavimento */}

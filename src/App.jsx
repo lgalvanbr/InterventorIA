@@ -4,9 +4,10 @@ import { BrandName, BrandEmblem } from './components/BrandName';
 import { initializeWeeklyReports, initialWeekForProject, calculateConsolidatedMetrics, addMissingFrentes } from './data/reportsWeekly';
 import { diffReports } from './data/reportsMerge';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { storageKey, apiPath, isDefaultProject } from './data/projectSession';
+import { storageKey, apiPath, isDefaultProject, shareUrl } from './data/projectSession';
 import { configToProjects } from './data/projectConfig';
 import { useProject } from './context/ProjectContext';
+import { usaPlanos } from './data/planos';
 
 // Contratos generados desde la configuración del proyecto, conservando lo editado en este
 // navegador (estado, cumplimiento, fotos de galería...) y actualizando los datos del proyecto
@@ -551,7 +552,7 @@ export default function App() {
       contractor: (projectConfig.contratos || []).map(c => c.contratista).filter(Boolean).join(' / '),
       constructionBudget: projects.reduce((acc, curr) => acc + (curr.constructionBudget || 0), 0),
       interventoriaBudget: projects.reduce((acc, curr) => acc + (curr.interventoriaBudget || 0), 0),
-      duration: 18,
+      duration: Math.max(0, ...projects.map(p => Number(p.duration) || 0)),
       plannedProgress: 63,
       description: `Vista integrada de los frentes de ${(projectConfig.contratos || []).map(c => c.nombreCorto).join(' y ')} en ${projectConfig.ubicacion || 'el proyecto'}.`,
       frentes: projects.flatMap(p => p.frentes || [])
@@ -634,13 +635,13 @@ export default function App() {
             </div>
             <div className="flex items-center gap-2">
               <a 
-                href="/?mode=map"
+                href={shareUrl('map')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/15 text-primary text-xs font-bold transition-all no-underline cursor-pointer"
-                title="Abrir mapa georreferenciado completo"
+                title={usaPlanos(projectConfig) ? 'Abrir los planos por nivel' : 'Abrir mapa georreferenciado completo'}
               >
                 <span className="material-symbols-outlined text-sm">map</span>
-                <span className="hidden sm:inline">Ver Mapa Interactivo</span>
-                <span className="sm:hidden">Mapa</span>
+                <span className="hidden sm:inline">{usaPlanos(projectConfig) ? 'Ver planos por nivel' : 'Ver Mapa Interactivo'}</span>
+                <span className="sm:hidden">{usaPlanos(projectConfig) ? 'Planos' : 'Mapa'}</span>
               </a>
             </div>
           </header>
@@ -811,10 +812,10 @@ export default function App() {
                 </div>
                 <div>
                   <h1 className="text-sm font-extrabold text-primary leading-tight">
-                    Mapa de frentes – {projectConfig.marca?.nombreCorto || projectConfig.marca?.nombre}
+                    {usaPlanos(projectConfig) ? 'Planos por nivel' : 'Mapa de frentes'} – {projectConfig.marca?.nombreCorto || projectConfig.marca?.nombre}
                   </h1>
                   <p className="text-xs text-slate-500">
-                    {projectConfig.nombre}: {projects.reduce((n, p) => n + (p.frentes?.length || 0), 0)} frentes georreferenciados
+                    {projectConfig.nombre}: {projects.reduce((n, p) => n + (p.frentes?.length || 0), 0)} {usaPlanos(projectConfig) ? 'niveles' : 'frentes georreferenciados'}
                   </p>
                 </div>
               </div>
@@ -838,7 +839,8 @@ export default function App() {
                 border: none !important;
                 border-radius: 0 !important;
               }
-              .map-only-view .map-wrapper {
+              .map-only-view .map-wrapper,
+              .map-only-view .planos-wrapper {
                 flex: 1;
                 height: 100%;
               }
