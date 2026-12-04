@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Minus, Plus, Maximize2, Layers } from 'lucide-react';
+import { ExternalLink, Minus, Plus, Maximize2, Layers, ArrowRight } from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
 import { usePlanos, urlFicha, nivelDeFrente, ESTADOS_FRENTE } from '../data/planos';
+import { useFichas, fotoUrl, puedeAbrirFicha, abrirFicha } from '../data/fichas';
+import FotoLightbox from './FotoLightbox';
 
 // Reemplazo del mapa geográfico en proyectos de edificio: los frentes son niveles y cada uno
 // se ve sobre su planta clave, con los espacios registrados en las fichas fotográficas.
@@ -28,7 +30,7 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
 
   const [espacio, setEspacio] = useState(null);
   const [zoom, setZoom] = useState(1);
-  useEffect(() => { setEspacio(null); setZoom(1); }, [elegido?.id]);
+  useEffect(() => { setEspacio(null); setZoom(1); setVisor(null); }, [elegido?.id]);
 
   // En celular los niveles van en una fila con desplazamiento: deja visible el elegido (sin mover la página)
   const listaRef = useRef(null);
@@ -41,7 +43,18 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
 
   const elegir = (f) => { setPropio(f.id); onFrenteSelect(f.id); };
   const estado = ESTADOS_FRENTE[elegido?.status] || ESTADOS_FRENTE['al-dia'];
-  const fichaUrl = espacio ? urlFicha(project, espacio.ficha) : '';
+  // Fotos de la ficha del espacio elegido, dentro del plano
+  const { fichas } = useFichas();
+  const fichaEspacio = espacio ? fichas?.porId?.[espacio.ficha] : null;
+  const [visor, setVisor] = useState(null);
+  const fotosVisor = fichaEspacio ? fichaEspacio.fotos.map(p => ({
+    src: fotoUrl(project, fichaEspacio.id, p.n),
+    srcPequena: fotoUrl(project, fichaEspacio.id, p.n, true),
+    titulo: `${fichaEspacio.id} · ${fichaEspacio.titulo} · F${String(p.n).padStart(2, '0')}`,
+    texto: p.texto
+  })) : [];
+  const enApp = puedeAbrirFicha();
+  const fichaUrl = espacio && !fichaEspacio ? urlFicha(project, espacio.ficha) : '';
 
   return (
     <div className="planos-wrapper min-h-[480px] w-full bg-white rounded-lg border border-slate-200 overflow-hidden flex flex-col lg:flex-row">
@@ -104,7 +117,11 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
           {planos && !plano && elegido && (
             <div className="p-6 text-sm text-slate-700 space-y-2">
               <p><b>{elegido.alias}</b> no tiene planta clave en las fichas.</p>
-              {project?.fichas?.url && (
+              {enApp && elegido.fichaInicial ? (
+                <button type="button" onClick={() => abrirFicha(elegido.fichaInicial)} className="inline-flex items-center gap-1.5 font-semibold text-primary underline min-h-[44px]">
+                  Ver sus fichas <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : project?.fichas?.url && (
                 <a className="inline-flex items-center gap-1.5 font-semibold text-primary underline min-h-[44px]" href={urlFicha(project, elegido.fichaInicial) || project.fichas.url} target="_blank" rel="noopener noreferrer">
                   Ver sus fichas <ExternalLink className="h-4 w-4" aria-hidden="true" />
                 </a>
@@ -153,20 +170,43 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
         {/* Espacio elegido */}
         <div className="min-h-[56px] px-4 py-2 border-t border-slate-200 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" aria-live="polite">
           {espacio ? (
-            <>
-              <b className="text-slate-900">{espacio.nombre}</b>
-              <span className="text-slate-600">Ficha {espacio.ficha} · {espacio.fotos} fotos</span>
-              {fichaUrl && (
-                <a href={fichaUrl} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-md bg-primary text-white font-semibold hover:opacity-90">
-                  Ver ficha <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                </a>
+            <div className="w-full flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <b className="text-slate-900">{espacio.nombre}</b>
+                <span className="text-slate-600">Ficha {espacio.ficha} · {espacio.fotos} fotos</span>
+                {fichaEspacio && enApp && (
+                  <button type="button" onClick={() => abrirFicha(espacio.ficha)} className="ml-auto inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-md bg-primary text-white font-semibold hover:opacity-90">
+                    Ver ficha completa <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+                {fichaUrl && (
+                  <a href={fichaUrl} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-md bg-primary text-white font-semibold hover:opacity-90">
+                    Ver ficha <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+              {fichaEspacio && fichaEspacio.fotos.length > 0 && (
+                <ol className="flex gap-2 overflow-x-auto pb-1" aria-label={`Fotos de ${espacio.nombre}`}>
+                  {fichaEspacio.fotos.map((p, i) => (
+                    <li key={p.n} className="shrink-0">
+                      <button type="button" onClick={() => setVisor(i)} aria-label={`Ampliar foto F${String(p.n).padStart(2, '0')} de ${espacio.nombre}`}
+                        className="relative block h-20 w-28 overflow-hidden rounded-md bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary">
+                        <img src={fotoUrl(project, fichaEspacio.id, p.n, true)} alt="" loading="lazy" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
+                        <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[11px] font-bold text-white">F{String(p.n).padStart(2, '0')}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
               )}
-            </>
+            </div>
           ) : (
             <span className="text-slate-600">{elegido?.description || 'Elige un nivel.'}</span>
           )}
         </div>
       </section>
+      {visor !== null && fotosVisor.length > 0 && (
+        <FotoLightbox fotos={fotosVisor} indice={visor} onIndice={setVisor} onCerrar={() => setVisor(null)} />
+      )}
     </div>
   );
 }

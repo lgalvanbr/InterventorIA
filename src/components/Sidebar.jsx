@@ -98,7 +98,7 @@ export default function Sidebar({
 
   const sections = SECTIONS
     .filter(s => !(isContractorMode && s.internal))
-    .map(s => ({ ...s, items: s.items.filter(i => !(isContractorMode && i.internal) && !(i.requires && !project?.[i.requires]?.url)).map(conPlanos) }))
+    .map(s => ({ ...s, items: s.items.filter(i => !(isContractorMode && i.internal) && !(i.requires && !(project?.[i.requires]?.url || project?.[i.requires]?.datos))).map(conPlanos) }))
     .filter(s => s.items.length > 0);
 
   return (

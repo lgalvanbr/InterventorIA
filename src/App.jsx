@@ -8,6 +8,7 @@ import { storageKey, apiPath, isDefaultProject, shareUrl } from './data/projectS
 import { configToProjects } from './data/projectConfig';
 import { useProject } from './context/ProjectContext';
 import { usaPlanos } from './data/planos';
+import { registrarAbrirFicha, tieneFichas } from './data/fichas';
 
 // Contratos generados desde la configuración del proyecto, conservando lo editado en este
 // navegador (estado, cumplimiento, fotos de galería...) y actualizando los datos del proyecto
@@ -531,6 +532,17 @@ export default function App() {
     }
   };
 
+  // Abrir una ficha fotográfica desde los planos u otras vistas (no en los modos restringidos)
+  const [fichaPedida, setFichaPedida] = useState(null);
+  useEffect(() => {
+    if (isInspectorMode || isLandingOnlyMode || view === 'map-only' || !tieneFichas(projectConfig)) return undefined;
+    return registrarAbrirFicha((id) => {
+      setFichaPedida(id);
+      setView('fichas');
+      window.scrollTo({ top: 0 });
+    });
+  }, [isInspectorMode, isLandingOnlyMode, view, projectConfig]);
+
   const handleViewChange = (newView) => {
     if (newView === 'project-detail') {
       // If navigating directly from sidebar to map view, reset active project to show unified map
@@ -734,7 +746,7 @@ export default function App() {
         )}
 
         {view === 'fichas' && (
-          <FichasView />
+          <FichasView fichaInicial={fichaPedida} />
         )}
 
         {view === 'weekly-reports' && (

@@ -112,8 +112,12 @@ export const PEDROA_CONFIG = {
   planos: {
     url: '/proyectos/pedroa/planos/planos.json'
   },
-  // Registro fotográfico por niveles (app epal-fichas)
+  // Registro fotográfico por niveles: se ve dentro de InterventorIA (vista Fichas fotográficas y
+  // fotos del espacio en los planos). Los datos se generan con scripts/proyectos/pedroa_fichas.py;
+  // las imágenes se sirven desde el despliegue de epal-fichas (privado, no indexable).
   fichas: {
+    datos: '/proyectos/pedroa/fichas/fichas.json',
+    imagenes: 'https://pipeline-six-omega.vercel.app/',
     url: 'https://pipeline-six-omega.vercel.app/',
     titulo: 'Fichas de registro fotográfico',
     codigo: 'EPAL-CRL-RGF-PAT-002',
