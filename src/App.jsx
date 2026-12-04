@@ -45,6 +45,7 @@ const CorrespondenciaView = lazyWithRetry(() => import('./components/Corresponde
 const InspectorPortal = lazyWithRetry(() => import('./components/InspectorPortal'));
 const MapView = lazyWithRetry(() => import('./components/MapView'));
 const ProjectInfo = lazyWithRetry(() => import('./components/ProjectInfo'));
+const FichasView = lazyWithRetry(() => import('./components/FichasView'));
 
 // Componente visual elegante de carga para transiciones entre módulos
 function ViewLoadingFallback() {
@@ -729,6 +730,10 @@ export default function App() {
 
         {view === 'project-info' && (
           <ProjectInfo isContractorMode={isContractorMode} />
+        )}
+
+        {view === 'fichas' && (
+          <FichasView />
         )}
 
         {view === 'weekly-reports' && (
