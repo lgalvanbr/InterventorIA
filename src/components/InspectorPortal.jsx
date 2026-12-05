@@ -32,7 +32,8 @@ import { useProject } from '../context/ProjectContext';
 import { contractForFrente, contractInitials } from '../data/projectConfig';
 import WeekPicker from './WeekPicker';
 import { storageKey } from '../data/projectSession';
-import { usaPlanos, textoUbicacion, puntosDeFotos } from '../data/planos';
+import { usaPlanos, usePlanos, nivelDeFrente, textoUbicacion, puntosDeFotos } from '../data/planos';
+import { sellarFoto, fechaSello } from '../utils/sellarFoto';
 import UbicacionPlanoPicker, { PlanoConPunto } from './UbicacionPlano';
 
 // Novedades frecuentes para la bitácora (un toque)
@@ -141,6 +142,15 @@ export default function InspectorPortal({
   const conPlanos = usaPlanos(project);
   const [ubicacionActual, setUbicacionActualState] = useState(null);
   const [pickerUbicacion, setPickerUbicacion] = useState(null); // { modo: 'actual' } | { modo: 'foto', fotoId }
+  // Sello en la foto (fecha, hora, nivel, punto y mini-planta): se recuerda en este celular
+  const { planos } = usePlanos();
+  const [sellar, setSellarState] = useState(() => {
+    try { return localStorage.getItem(storageKey('portal_sello')) !== '0'; } catch { return true; }
+  });
+  const setSellar = (v) => {
+    setSellarState(v);
+    try { localStorage.setItem(storageKey('portal_sello'), v ? '1' : '0'); } catch { /* ignorar */ }
+  };
   // La ubicación elegida se recuerda por frente en este celular (sobrevive a recargar la página)
   const ubicacionKey = (frenteId) => storageKey(`portal_ubicacion_${frenteId}`);
   const setUbicacionActual = (u) => {
@@ -434,7 +444,12 @@ export default function InspectorPortal({
     const update = (patch) => setUploads(prev => prev.map(u => (u.id === item.id ? { ...u, ...patch } : u)));
     try {
       update({ status: 'compressing', error: null });
-      const { blob, thumbBlob } = await compressImageToBlob(item.file, { maxDimension: 1600, quality: 0.8, thumbDimension: 400 });
+      const comprimida = await compressImageToBlob(item.file, { maxDimension: 1600, quality: 0.8, thumbDimension: 400 });
+      const { thumbBlob } = comprimida;
+      // Sello sobre la foto; si falla, se sube sin sello antes que perder la foto
+      const blob = item.sello
+        ? await sellarFoto(comprimida.blob, item.sello).catch(err => { console.warn('Sin sello:', err.message); return comprimida.blob; })
+        : comprimida.blob;
       update({ status: 'uploading' });
       const fileName = generateStandardPhotoFileName({
         frenteId: item.frenteId,
@@ -482,6 +497,20 @@ export default function InspectorPortal({
     e.target.value = '';
     if (files.length === 0 || !currentReport || !selectedFrenteId) return;
 
+    // Datos del sello: hora de la foto (la del archivo; con la cámara es el momento de la toma)
+    const nivel = nivelDeFrente(project, selectedFrenteId);
+    const ubic = conPlanos ? ubicacionActual : null;
+    const datosSello = (file) => (conPlanos && sellar ? {
+      lineas: [
+        fechaSello(file.lastModified || Date.now()),
+        `${project?.nombre || ''}${activeFrente ? ` · ${activeFrente.alias || activeFrente.eje || ''}` : ''}`,
+        ubic ? `Punto ${textoUbicacion(ubic)}${ubic.ficha ? ` · ficha ${ubic.ficha}` : ''}` : 'Sin punto marcado en el plano',
+        `${project?.marca?.nombreCorto || project?.marca?.nombre || 'Interventoría'} · Semana ${currentReport.numero_semana}`
+      ],
+      plano: planos?.niveles?.[ubic?.nivel || nivel] || null,
+      ubicacion: ubic
+    } : null);
+
     const items = files.map((file, i) => ({
       id: `up_${Date.now()}_${i}`,
       file,
@@ -491,7 +520,8 @@ export default function InspectorPortal({
       frenteId: selectedFrenteId,
       semana: currentReport.numero_semana,
       date: activeDateStr || todayIso,
-      ubicacion: conPlanos ? ubicacionActual : null
+      ubicacion: ubic,
+      sello: datosSello(file)
     }));
     setUploads(prev => [...prev, ...items]);
     await runWithConcurrency(items, UPLOAD_CONCURRENCY, processUpload);
@@ -849,6 +879,15 @@ export default function InspectorPortal({
                 ? <span className="flex-1"><b>Fotos en {textoUbicacion(ubicacionActual)}</b> · toca para cambiar</span>
                 : <span className="flex-1">Marcar en el plano dónde tomas las fotos</span>}
             </button>
+          )}
+          {conPlanos && (
+            <label className="min-h-[44px] flex items-center gap-3 px-1 text-sm text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={sellar} onChange={(e) => setSellar(e.target.checked)} className="h-5 w-5 rounded border-slate-300 text-primary focus:ring-primary" />
+              <span className="flex-1">
+                <b>Agregar sello</b> a las fotos: fecha, hora, punto y mini-plano
+                <span className="block text-xs text-slate-500">Desactívalo si subes de la galería fotos que ya traen sello (Timestamp).</span>
+              </span>
+            </label>
           )}
 
           {visiblePhotos.length === 0 && visibleUploads.length === 0 ? (
