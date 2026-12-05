@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Minus, Plus, Maximize2, Layers, ArrowRight } from 'lucide-react';
+import { ExternalLink, Minus, Plus, Maximize2, Layers, ArrowRight, MapPin } from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
 import { usePlanos, urlFicha, nivelDeFrente, ESTADOS_FRENTE } from '../data/planos';
 import { useFichas, fotoUrl, puedeAbrirFicha, abrirFicha } from '../data/fichas';
 import FotoLightbox from './FotoLightbox';
+import { frentePhotoList } from '../data/reportsMerge';
 
 // Reemplazo del mapa geográfico en proyectos de edificio: los frentes son niveles y cada uno
 // se ve sobre su planta clave, con los espacios registrados en las fichas fotográficas.
@@ -30,7 +31,7 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
 
   const [espacio, setEspacio] = useState(null);
   const [zoom, setZoom] = useState(1);
-  useEffect(() => { setEspacio(null); setZoom(1); setVisor(null); }, [elegido?.id]);
+  useEffect(() => { setEspacio(null); setZoom(1); setVisor(null); setVisorObra(null); }, [elegido?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // En celular los niveles van en una fila con desplazamiento: deja visible el elegido (sin mover la página)
   const listaRef = useRef(null);
@@ -54,6 +55,23 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
     texto: p.texto
   })) : [];
   const enApp = puedeAbrirFicha();
+
+  // Fotos de obra ubicadas por los inspectores en esta planta (portal de inspectores)
+  const fotosObra = useMemo(() => {
+    if (!elegido) return [];
+    const nivel = nivelOf(elegido);
+    return frentePhotoList(elegido)
+      .filter(f => f.ubicacion && f.ubicacion.nivel === nivel && Number.isFinite(Number(f.ubicacion.x)))
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  }, [elegido, project]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [verObra, setVerObra] = useState(true);
+  const [visorObra, setVisorObra] = useState(null);
+  const fotosObraVisor = fotosObra.map(f => ({
+    src: f.url,
+    srcPequena: f.thumb || '',
+    titulo: `${f.ubicacion.espacio || 'Punto marcado'}${f.date ? ` · ${f.date}` : ''}${f.semana ? ` · semana ${f.semana}` : ''}`,
+    texto: f.caption || ''
+  }));
   const fichaUrl = espacio && !fichaEspacio ? urlFicha(project, espacio.ficha) : '';
 
   return (
@@ -108,6 +126,12 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
               Avance {Number(elegido.progress) || 0}% · programado {Number(elegido.plannedProgress) || 0}%
             </span>
             {plano && <span className="text-xs text-slate-600">{plano.espacios.length} espacios · toca uno</span>}
+            {plano && fotosObra.length > 0 && (
+              <button type="button" onClick={() => setVerObra(v => !v)} aria-pressed={verObra}
+                className={`ml-auto inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-full border text-xs font-semibold ${verObra ? 'border-red-300 bg-red-50 text-red-900' : 'border-slate-300 text-slate-700'}`}>
+                <MapPin className="h-4 w-4 text-red-600" aria-hidden="true" /> Fotos de obra ({fotosObra.length})
+              </button>
+            )}
           </header>
         )}
 
@@ -154,6 +178,19 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
                       />
                     );
                   })}
+                  {verObra && fotosObra.map((f, i) => (
+                    <button
+                      key={f.id || f.url}
+                      type="button"
+                      onClick={() => setVisorObra(i)}
+                      aria-label={`Foto de obra en ${f.ubicacion.espacio || 'punto marcado'}${f.date ? ` del ${f.date}` : ''}`}
+                      title={`${f.ubicacion.espacio || 'Punto marcado'} · ${f.date || ''}`}
+                      className="absolute -translate-x-1/2 -translate-y-full h-8 w-8 grid place-items-end justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600"
+                      style={{ left: `${f.ubicacion.x}%`, top: `${f.ubicacion.y}%` }}
+                    >
+                      <MapPin className="h-7 w-7 text-red-600 fill-white drop-shadow" strokeWidth={2.5} aria-hidden="true" />
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -204,6 +241,9 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
           )}
         </div>
       </section>
+      {visorObra !== null && fotosObraVisor.length > 0 && (
+        <FotoLightbox fotos={fotosObraVisor} indice={visorObra} onIndice={setVisorObra} onCerrar={() => setVisorObra(null)} />
+      )}
       {visor !== null && fotosVisor.length > 0 && (
         <FotoLightbox fotos={fotosVisor} indice={visor} onIndice={setVisor} onCerrar={() => setVisor(null)} />
       )}

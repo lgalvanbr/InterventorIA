@@ -16,7 +16,8 @@ import {
   Loader2,
   ClipboardPaste,
   ClipboardList,
-  Plus
+  Plus,
+  MapPin
 } from 'lucide-react';
 import {
   compressImageToBlob,
@@ -31,6 +32,8 @@ import { useProject } from '../context/ProjectContext';
 import { contractForFrente, contractInitials } from '../data/projectConfig';
 import WeekPicker from './WeekPicker';
 import { storageKey } from '../data/projectSession';
+import { usaPlanos, textoUbicacion } from '../data/planos';
+import UbicacionPlanoPicker, { PlanoConPunto } from './UbicacionPlano';
 
 // Novedades frecuentes para la bitácora (un toque)
 const QUICK_LOG_TAGS = [
@@ -133,6 +136,12 @@ export default function InspectorPortal({
   const [viewerPhotoId, setViewerPhotoId] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [isPendingOpen, setIsPendingOpen] = useState(false);
+  // Edificios: dónde se toman las fotos (punto en la planta del nivel). La ubicación actual se
+  // aplica a las fotos nuevas; cada foto se puede ubicar o corregir desde el visor.
+  const conPlanos = usaPlanos(project);
+  const [ubicacionActual, setUbicacionActual] = useState(null);
+  const [pickerUbicacion, setPickerUbicacion] = useState(null); // { modo: 'actual' } | { modo: 'foto', fotoId }
+  useEffect(() => { setUbicacionActual(null); }, [selectedFrenteId]);
   const pendingDayRef = useRef(null); // día a seleccionar al saltar desde "Pendientes"
 
   const cameraInputRef = useRef(null);
@@ -435,7 +444,8 @@ export default function InspectorPortal({
         caption: '',
         date: item.date,
         semana: item.semana,
-        category: 'avance'
+        category: 'avance',
+        ...(item.ubicacion ? { ubicacion: item.ubicacion } : {})
       });
       URL.revokeObjectURL(item.previewUrl);
       setUploads(prev => prev.filter(u => u.id !== item.id));
@@ -458,7 +468,8 @@ export default function InspectorPortal({
       reportId: currentReport.id_informe,
       frenteId: selectedFrenteId,
       semana: currentReport.numero_semana,
-      date: activeDateStr || todayIso
+      date: activeDateStr || todayIso,
+      ubicacion: conPlanos ? ubicacionActual : null
     }));
     setUploads(prev => [...prev, ...items]);
     await runWithConcurrency(items, UPLOAD_CONCURRENCY, processUpload);
@@ -486,6 +497,18 @@ export default function InspectorPortal({
     setFotos(next);
     markDirty();
     scheduleAutosave();
+  };
+
+  const handleUbicacionFoto = async (photoId, ubicacion) => {
+    const next = fotosRef.current.map(f => {
+      if (f.id !== photoId) return f;
+      const { ubicacion: _prev, ...rest } = f;
+      return ubicacion ? { ...rest, ubicacion } : rest;
+    });
+    fotosRef.current = next;
+    setFotos(next);
+    markDirty();
+    try { await saveCurrent({ silent: true }); } catch { /* queda en cola */ }
   };
 
   const closeViewer = async () => {
@@ -793,6 +816,19 @@ export default function InspectorPortal({
             <input ref={galleryInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleFilesSelected} />
           </div>
 
+          {conPlanos && (
+            <button
+              type="button"
+              onClick={() => setPickerUbicacion({ modo: 'actual' })}
+              className={`min-h-[44px] rounded-xl px-3 flex items-center gap-2 text-sm text-left border ${ubicacionActual ? 'border-red-200 bg-red-50 text-red-900' : 'border-dashed border-slate-300 text-slate-700'}`}
+            >
+              <MapPin size={18} className={ubicacionActual ? 'text-red-600' : 'text-slate-500'} aria-hidden="true" />
+              {ubicacionActual
+                ? <span className="flex-1"><b>Fotos en {textoUbicacion(ubicacionActual)}</b> · toca para cambiar</span>
+                : <span className="flex-1">Marcar en el plano dónde tomas las fotos</span>}
+            </button>
+          )}
+
           {visiblePhotos.length === 0 && visibleUploads.length === 0 ? (
             <p className="text-sm text-slate-500 text-center py-6 border-2 border-dashed border-slate-200 rounded-xl">
               Aún no hay fotos {showWeekPhotos ? 'esta semana' : 'este día'}.
@@ -843,6 +879,11 @@ export default function InspectorPortal({
                   {showWeekPhotos && (
                     <span className="absolute bottom-1 left-1 bg-black/60 text-white text-[10px] font-semibold px-1.5 rounded">
                       {shortDate(foto.date)}
+                    </span>
+                  )}
+                  {foto.ubicacion && (
+                    <span className="absolute top-1 left-1 bg-red-600 text-white rounded-full p-0.5 shadow" title={`Ubicada en ${textoUbicacion(foto.ubicacion)}`}>
+                      <MapPin size={11} aria-hidden="true" />
                     </span>
                   )}
                   {foto.caption && (
@@ -1105,6 +1146,17 @@ export default function InspectorPortal({
               placeholder="Agregar descripción…"
               className="w-full rounded-xl border-0 bg-white/10 text-white placeholder:text-white/50 text-sm focus:ring-2 focus:ring-white/40"
             />
+            {conPlanos && (
+              <button
+                type="button"
+                onClick={() => setPickerUbicacion({ modo: 'foto', fotoId: viewerPhoto.id })}
+                className="w-full min-h-[44px] rounded-xl bg-white/10 text-white text-sm flex items-center gap-2 px-3 text-left"
+              >
+                {viewerPhoto.ubicacion && <PlanoConPunto ubicacion={viewerPhoto.ubicacion} className="w-20 shrink-0" />}
+                <MapPin size={16} className="text-red-400 shrink-0" aria-hidden="true" />
+                <span className="flex-1">{viewerPhoto.ubicacion ? <>Tomada en <b>{textoUbicacion(viewerPhoto.ubicacion)}</b> · cambiar</> : 'Ubicar esta foto en el plano'}</span>
+              </button>
+            )}
             <div className="flex gap-2">
               <button
                 type="button"
@@ -1119,6 +1171,20 @@ export default function InspectorPortal({
             </div>
           </div>
         </div>
+      )}
+
+      {pickerUbicacion && (
+        <UbicacionPlanoPicker
+          frenteId={selectedFrenteId}
+          valor={pickerUbicacion.modo === 'foto' ? (fotos.find(f => f.id === pickerUbicacion.fotoId)?.ubicacion || null) : ubicacionActual}
+          titulo={pickerUbicacion.modo === 'foto' ? 'Ubicación de esta foto' : 'Dónde tomas las fotos'}
+          onCerrar={() => setPickerUbicacion(null)}
+          onGuardar={(u) => {
+            if (pickerUbicacion.modo === 'foto') handleUbicacionFoto(pickerUbicacion.fotoId, u);
+            else setUbicacionActual(u);
+            setPickerUbicacion(null);
+          }}
+        />
       )}
 
       {toast && (
