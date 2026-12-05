@@ -1,4 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useProject } from '../context/ProjectContext';
+import { usaPlanos } from '../data/planos';
+import PlanThumbnail from './PlanThumbnail';
 
 // Caché en memoria para no repetir peticiones de mosaicos compartidos entre los 42 frentes
 const tileCache = new Map();
@@ -61,7 +64,16 @@ function fetchTileImage(zoom, x, y) {
  * Componente para renderizar mapas estáticos centrados con precisión milimétrica
  * en coordenadas geográficas (lat, lng), horneando el pin para impresión PDF y pantalla.
  */
-export default function StaticMapThumbnail({
+// En proyectos de edificio muestra la planta del nivel del frente (frenteId) en vez del mapa
+export default function StaticMapThumbnail(props) {
+  const project = useProject();
+  if (usaPlanos(project) && props.frenteId) {
+    return <PlanThumbnail frenteId={props.frenteId} className={props.className} alt={props.alt} />;
+  }
+  return <GeoStaticMap {...props} />;
+}
+
+function GeoStaticMap({
   lat,
   lng,
   zoom = 15,

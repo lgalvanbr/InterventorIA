@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useProject } from '../context/ProjectContext';
 import { shareUrl } from '../data/projectSession';
+import { usaPlanos } from '../data/planos';
 import { brandInitials } from '../utils/brand';
 import { BrandName } from './BrandName';
 import { PoweredByInterventorIA } from './InterventorIAMark';
@@ -11,7 +12,7 @@ const SECTIONS = [
     title: 'Seguimiento',
     items: [
       { id: 'dashboard', label: 'Tablero de frentes', icon: 'dashboard' },
-      { id: 'project-detail', label: 'Mapa y frentes', icon: 'map' },
+      { id: 'project-detail', label: 'Mapa y frentes', icon: 'map', labelPlanos: 'Planos y niveles', iconPlanos: 'floor' },
       { id: 'frentes-control', label: 'Control de frentes', icon: 'layers' },
       { id: 'weekly-reports', label: 'Informes semanales', icon: 'date_range' },
       { id: 'correspondencia', label: 'Correspondencia', icon: 'mail', internal: true }
@@ -28,6 +29,8 @@ const SECTIONS = [
     title: 'Proyecto',
     items: [
       { id: 'project-info', label: 'Ficha del proyecto', icon: 'info' },
+      // Solo en proyectos con registro fotográfico (config.fichas.url)
+      { id: 'fichas', label: 'Fichas fotográficas', icon: 'photo_library', requires: 'fichas' },
       { id: 'engineers', label: 'Equipo de ingenieros', icon: 'badge', internal: true },
       { id: 'config', label: 'Configuración', icon: 'settings', internal: true }
     ]
@@ -37,7 +40,7 @@ const SECTIONS = [
 const SHARE_LINKS = [
   { mode: 'inspector', label: 'Portal de inspectores', hint: 'Para reportar fotos y bitácora desde el celular' },
   { mode: 'landing', label: 'Tablero público', hint: 'Solo lectura, sin menú' },
-  { mode: 'map', label: 'Solo mapa', hint: 'Únicamente el mapa de frentes, sin acceso al resto del proyecto' },
+  { mode: 'map', label: 'Solo mapa', hint: 'Únicamente el mapa de frentes, sin acceso al resto del proyecto', labelPlanos: 'Solo planos', hintPlanos: 'Únicamente los planos por nivel, sin acceso al resto del proyecto' },
   { mode: 'contractor', label: 'Acceso del contratista', hint: 'Consulta de mapas, planos e informes' }
 ];
 
@@ -87,9 +90,15 @@ export default function Sidebar({
     }
   };
 
+  // Proyectos de edificio: "mapa" se llama "planos"
+  const planos = usaPlanos(project);
+  const conPlanos = (i) => (planos && i.labelPlanos
+    ? { ...i, label: i.labelPlanos, icon: i.iconPlanos || i.icon, hint: i.hintPlanos || i.hint }
+    : i);
+
   const sections = SECTIONS
     .filter(s => !(isContractorMode && s.internal))
-    .map(s => ({ ...s, items: s.items.filter(i => !(isContractorMode && i.internal)) }))
+    .map(s => ({ ...s, items: s.items.filter(i => !(isContractorMode && i.internal) && !(i.requires && !(project?.[i.requires]?.url || project?.[i.requires]?.datos))).map(conPlanos) }))
     .filter(s => s.items.length > 0);
 
   return (
@@ -179,7 +188,7 @@ export default function Sidebar({
               </button>
               {expanded && shareOpen && (
                 <ul className="mt-1 ml-3 pl-3 border-l border-slate-100 flex flex-col gap-1">
-                  {SHARE_LINKS.map(link => (
+                  {SHARE_LINKS.map(conPlanos).map(link => (
                     <li key={link.mode}>
                       <button
                         type="button"

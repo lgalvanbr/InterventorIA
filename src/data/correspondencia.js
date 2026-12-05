@@ -75,9 +75,23 @@ const COMPONENT_RULES = [
 ];
 const TRANSITO_WORDS = ['tránsito', 'transito', 'pmt', 'movilidad', 'sdm'];
 
-// Componente: Técnico por defecto; "/ Tránsito" si el correo trata de PMT o movilidad
-export function classifyComponente(asunto = '', cuerpo = '') {
+// Reglas de componente del proyecto (config.correspondencia.componentes: [{ nombre, palabras }]).
+// null = reglas por defecto (obra vial: Ambiental, Financiero, SST, Social y "/ Tránsito").
+export function reglasComponente(config) {
+  const lista = config?.correspondencia?.componentes;
+  return Array.isArray(lista) && lista.length ? lista.map(c => [c.nombre, c.palabras || []]) : null;
+}
+
+// Nombres para filtros y selectores
+export function nombresComponentes(config) {
+  const reglas = reglasComponente(config);
+  return reglas ? ['Técnico', ...reglas.map(([n]) => n).filter(n => n !== 'Técnico')] : ['Técnico', 'Ambiental', 'Financiero', 'SST', 'Social'];
+}
+
+// Componente: Técnico por defecto; con las reglas por defecto, "/ Tránsito" si trata de PMT o movilidad
+export function classifyComponente(asunto = '', cuerpo = '', reglas = null) {
   const text = ` ${`${asunto} ${cuerpo}`.toLowerCase()} `;
+  if (reglas) return (reglas.find(([, words]) => has(text, words)) || ['Técnico'])[0];
   const base = (COMPONENT_RULES.find(([, words]) => has(text, words)) || ['Técnico'])[0];
   return has(text, TRANSITO_WORDS) ? `${base} / Tránsito` : base;
 }
@@ -108,7 +122,7 @@ export function extractVencimiento(text = '') {
 // Los ids de mensaje de Gmail (16 hex) no son radicados
 const isGmailId = (v) => /^[0-9a-f]{15,18}$/i.test(clean(v));
 
-export function normalizeItem(raw, { origen = 'app', hints } = {}) {
+export function normalizeItem(raw, { origen = 'app', hints, reglas = null } = {}) {
   const tipo = /env|sal|out|sent/i.test(clean(raw.tipo)) ? 'enviado' : 'recibido';
   const contraparte = tipo === 'recibido' ? raw.remitente : raw.destinatario;
   const parteRaw = clean(raw.parte).toLowerCase();
@@ -133,7 +147,7 @@ export function normalizeItem(raw, { origen = 'app', hints } = {}) {
     asunto,
     resumen: clean(raw.resumen).slice(0, 2000) || cuerpo.replace(/\s+/g, ' ').slice(0, 280),
     cuerpo,
-    componente: clean(raw.componente) || classifyComponente(asunto, cuerpo),
+    componente: clean(raw.componente) || classifyComponente(asunto, cuerpo, reglas),
     respuestaFuente: clean(raw.respuestaFuente) || respuestaLabel(asunto),
     hora: clean(raw.hora),
     enlace: safeUrl(raw.enlace),
@@ -235,14 +249,14 @@ export function businessDaysBetween(fromIso, toIso) {
  *  - informativo: no requiere respuesta (o es enviado)
  *  - vencido / por-vencer / pendiente según el plazo
  */
-export function withComputedStatus(rawItems, { hoy, plazoDias = DEFAULT_PLAZO_DIAS_HABILES, hints, inicioSeguimiento = '' } = {}) {
+export function withComputedStatus(rawItems, { hoy, plazoDias = DEFAULT_PLAZO_DIAS_HABILES, hints, inicioSeguimiento = '', reglas = null } = {}) {
   // Componente y parte se recalculan con las reglas vigentes, salvo lo corregido a mano en la app
   const items = rawItems.map(item => {
     const edited = item.editadoEnApp || [];
     const contraparte = item.tipo === 'recibido' ? item.remitente : item.destinatario;
     return {
       ...item,
-      componente: edited.includes('componente') ? item.componente : classifyComponente(item.asunto, item.cuerpo),
+      componente: edited.includes('componente') ? item.componente : classifyComponente(item.asunto, item.cuerpo, reglas),
       parte: edited.includes('parte') || !hints ? item.parte : guessParte(contraparte, hints)
     };
   });
