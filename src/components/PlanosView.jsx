@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Minus, Plus, Maximize2, Layers, ArrowRight, MapPin } from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
-import { usePlanos, urlFicha, nivelDeFrente, ESTADOS_FRENTE } from '../data/planos';
+import { usePlanos, urlFicha, nivelDeFrente, ESTADOS_FRENTE, textoUbicacion } from '../data/planos';
 import { useFichas, fotoUrl, puedeAbrirFicha, abrirFicha } from '../data/fichas';
 import FotoLightbox from './FotoLightbox';
 import { frentePhotoList } from '../data/reportsMerge';
@@ -62,16 +62,30 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
     const nivel = nivelOf(elegido);
     return frentePhotoList(elegido)
       .filter(f => f.ubicacion && f.ubicacion.nivel === nivel && Number.isFinite(Number(f.ubicacion.x)))
-      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   }, [elegido, project]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Una marca por punto de registro con sus fotos en orden cronológico (cómo avanza ese sitio)
+  const puntosObra = useMemo(() => {
+    const m = new Map();
+    fotosObra.forEach(f => {
+      const u = f.ubicacion;
+      const key = u.punto || `${u.x},${u.y}`;
+      if (!m.has(key)) m.set(key, { key, u, fotos: [] });
+      m.get(key).fotos.push(f);
+    });
+    return [...m.values()];
+  }, [fotosObra]);
   const [verObra, setVerObra] = useState(true);
-  const [visorObra, setVisorObra] = useState(null);
-  const fotosObraVisor = fotosObra.map(f => ({
-    src: f.url,
-    srcPequena: f.thumb || '',
-    titulo: `${f.ubicacion.espacio || 'Punto marcado'}${f.date ? ` · ${f.date}` : ''}${f.semana ? ` · semana ${f.semana}` : ''}`,
-    texto: f.caption || ''
-  }));
+  const [visorObra, setVisorObra] = useState(null); // { fotos, indice }
+  const abrirPunto = (pt) => setVisorObra({
+    indice: pt.fotos.length - 1, // la más reciente; con ← se recorre hacia atrás en el tiempo
+    fotos: pt.fotos.map((f, i) => ({
+      src: f.url,
+      srcPequena: f.thumb || '',
+      titulo: `${textoUbicacion(pt.u)} · ${i + 1} de ${pt.fotos.length}${f.date ? ` · ${f.date}` : ''}${f.semana ? ` · semana ${f.semana}` : ''}`,
+      texto: f.caption || ''
+    }))
+  });
   const fichaUrl = espacio && !fichaEspacio ? urlFicha(project, espacio.ficha) : '';
 
   return (
@@ -129,7 +143,7 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
             {plano && fotosObra.length > 0 && (
               <button type="button" onClick={() => setVerObra(v => !v)} aria-pressed={verObra}
                 className={`ml-auto inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-full border text-xs font-semibold ${verObra ? 'border-red-300 bg-red-50 text-red-900' : 'border-slate-300 text-slate-700'}`}>
-                <MapPin className="h-4 w-4 text-red-600" aria-hidden="true" /> Fotos de obra ({fotosObra.length})
+                <MapPin className="h-4 w-4 text-red-600" aria-hidden="true" /> {puntosObra.length} {puntosObra.length === 1 ? 'punto' : 'puntos'} · {fotosObra.length} fotos
               </button>
             )}
           </header>
@@ -178,17 +192,20 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
                       />
                     );
                   })}
-                  {verObra && fotosObra.map((f, i) => (
+                  {verObra && puntosObra.map(pt => (
                     <button
-                      key={f.id || f.url}
+                      key={pt.key}
                       type="button"
-                      onClick={() => setVisorObra(i)}
-                      aria-label={`Foto de obra en ${f.ubicacion.espacio || 'punto marcado'}${f.date ? ` del ${f.date}` : ''}`}
-                      title={`${f.ubicacion.espacio || 'Punto marcado'} · ${f.date || ''}`}
-                      className="absolute -translate-x-1/2 -translate-y-full h-8 w-8 grid place-items-end justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600"
-                      style={{ left: `${f.ubicacion.x}%`, top: `${f.ubicacion.y}%` }}
+                      onClick={() => abrirPunto(pt)}
+                      aria-label={`Punto ${textoUbicacion(pt.u)}: ${pt.fotos.length} ${pt.fotos.length === 1 ? 'foto' : 'fotos'}, la última del ${pt.fotos[pt.fotos.length - 1].date || 'sin fecha'}`}
+                      title={`${textoUbicacion(pt.u)} · ${pt.fotos.length} fotos`}
+                      className="absolute -translate-x-1/2 -translate-y-full h-9 w-9 grid place-items-end justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600"
+                      style={{ left: `${pt.u.x}%`, top: `${pt.u.y}%` }}
                     >
                       <MapPin className="h-7 w-7 text-red-600 fill-white drop-shadow" strokeWidth={2.5} aria-hidden="true" />
+                      {pt.fotos.length > 1 && (
+                        <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-red-600 text-white text-[11px] font-bold grid place-items-center">{pt.fotos.length}</span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -241,8 +258,8 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
           )}
         </div>
       </section>
-      {visorObra !== null && fotosObraVisor.length > 0 && (
-        <FotoLightbox fotos={fotosObraVisor} indice={visorObra} onIndice={setVisorObra} onCerrar={() => setVisorObra(null)} />
+      {visorObra && (
+        <FotoLightbox fotos={visorObra.fotos} indice={visorObra.indice} onIndice={(i) => setVisorObra(v => ({ ...v, indice: i }))} onCerrar={() => setVisorObra(null)} />
       )}
       {visor !== null && fotosVisor.length > 0 && (
         <FotoLightbox fotos={fotosVisor} indice={visor} onIndice={setVisor} onCerrar={() => setVisor(null)} />

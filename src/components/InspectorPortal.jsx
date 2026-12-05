@@ -32,7 +32,7 @@ import { useProject } from '../context/ProjectContext';
 import { contractForFrente, contractInitials } from '../data/projectConfig';
 import WeekPicker from './WeekPicker';
 import { storageKey } from '../data/projectSession';
-import { usaPlanos, textoUbicacion } from '../data/planos';
+import { usaPlanos, textoUbicacion, puntosDeFotos } from '../data/planos';
 import UbicacionPlanoPicker, { PlanoConPunto } from './UbicacionPlano';
 
 // Novedades frecuentes para la bitácora (un toque)
@@ -139,9 +139,31 @@ export default function InspectorPortal({
   // Edificios: dónde se toman las fotos (punto en la planta del nivel). La ubicación actual se
   // aplica a las fotos nuevas; cada foto se puede ubicar o corregir desde el visor.
   const conPlanos = usaPlanos(project);
-  const [ubicacionActual, setUbicacionActual] = useState(null);
+  const [ubicacionActual, setUbicacionActualState] = useState(null);
   const [pickerUbicacion, setPickerUbicacion] = useState(null); // { modo: 'actual' } | { modo: 'foto', fotoId }
-  useEffect(() => { setUbicacionActual(null); }, [selectedFrenteId]);
+  // La ubicación elegida se recuerda por frente en este celular (sobrevive a recargar la página)
+  const ubicacionKey = (frenteId) => storageKey(`portal_ubicacion_${frenteId}`);
+  const setUbicacionActual = (u) => {
+    setUbicacionActualState(u);
+    try {
+      if (u) localStorage.setItem(ubicacionKey(selectedFrenteId), JSON.stringify(u));
+      else localStorage.removeItem(ubicacionKey(selectedFrenteId));
+    } catch { /* almacenamiento lleno o bloqueado */ }
+  };
+  useEffect(() => {
+    let guardada = null;
+    try { guardada = JSON.parse(localStorage.getItem(ubicacionKey(selectedFrenteId)) || 'null'); } catch { /* ignorar */ }
+    setUbicacionActualState(guardada);
+  }, [selectedFrenteId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Puntos de registro ya usados en el proyecto (todas las semanas), para volver a fotografiar el mismo sitio
+  const puntosRegistro = useMemo(() => {
+    if (!conPlanos) return [];
+    const todas = [];
+    weeklyReports.forEach(r => (r.frentes || []).forEach(f => todas.push(...frentePhotoList(f))));
+    todas.push(...fotos);
+    if (ubicacionActual) todas.push({ ubicacion: ubicacionActual });
+    return puntosDeFotos(todas);
+  }, [conPlanos, weeklyReports, fotos, ubicacionActual]);
   const pendingDayRef = useRef(null); // día a seleccionar al saltar desde "Pendientes"
 
   const cameraInputRef = useRef(null);
@@ -1176,6 +1198,7 @@ export default function InspectorPortal({
       {pickerUbicacion && (
         <UbicacionPlanoPicker
           frenteId={selectedFrenteId}
+          puntos={puntosRegistro}
           valor={pickerUbicacion.modo === 'foto' ? (fotos.find(f => f.id === pickerUbicacion.fotoId)?.ubicacion || null) : ubicacionActual}
           titulo={pickerUbicacion.modo === 'foto' ? 'Ubicación de esta foto' : 'Dónde tomas las fotos'}
           onCerrar={() => setPickerUbicacion(null)}

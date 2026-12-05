@@ -70,4 +70,16 @@ export function espacioEn(plano, x, y) {
   return dentro[0] || null;
 }
 
-export const textoUbicacion = (u) => (u ? (u.espacio ? `${u.espacio}` : 'Punto marcado') : '');
+export const textoUbicacion = (u) => (u ? (u.etiqueta || u.espacio || 'Punto marcado') : '');
+
+// Puntos de registro a partir de las fotos (cada foto guarda el suyo en ubicacion.punto)
+export function puntosDeFotos(fotos) {
+  const m = new Map();
+  (fotos || []).forEach(f => {
+    const u = f?.ubicacion;
+    if (u?.punto && !m.has(u.punto)) {
+      m.set(u.punto, { punto: u.punto, etiqueta: u.etiqueta, nivel: u.nivel, x: u.x, y: u.y, espacio: u.espacio || '', ficha: u.ficha || '' });
+    }
+  });
+  return [...m.values()];
+}
