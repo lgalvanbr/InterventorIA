@@ -40,15 +40,15 @@
     },
     {
       "source": "/p",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/p/:proyecto",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/((?!api|uploads|frentes|assets).*)$",
-      "destination": "/index.html"
+      "destination": "/"
     }
   ],
   "functions": {
