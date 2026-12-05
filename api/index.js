@@ -27,7 +27,8 @@ const weeksStoreFor = (projectId) => projectId === DEFAULT_PROJECT
 const memoryUploadedFiles = {};
 const sortWeeks = (reports) => [...reports].sort((a, b) => Number(b.numero_semana) - Number(a.numero_semana));
 
-async function uploadPhotoToSupabase(semana, frenteId, fileName, base64Data, bucketName = 'frentes-fotos') {
+// carpeta: '' para Usaquén (raíz, como siempre) o 'proyectos/<id>/' para los demás proyectos
+async function uploadPhotoToSupabase(semana, frenteId, fileName, base64Data, bucketName = 'frentes-fotos', carpeta = '') {
   if (!SUPABASE_URL || !SUPABASE_KEY) {
     throw new Error("Supabase credentials (SUPABASE_URL/SUPABASE_KEY) are missing in environment variables.");
   }
@@ -47,7 +48,7 @@ async function uploadPhotoToSupabase(semana, frenteId, fileName, base64Data, buc
 
     const buffer = Buffer.from(base64Clean, 'base64');
     
-    const filePath = `semana_${semana}/frente_${frenteId}/${fileName}`;
+    const filePath = `${carpeta}semana_${semana}/frente_${frenteId}/${fileName}`;
     const url = `${SUPABASE_URL}/storage/v1/object/${bucketName}/${filePath}`;
 
     const response = await fetch(url, {
@@ -928,7 +929,9 @@ export default async function handler(req, res) {
       let supabaseError = null;
       try {
         const bucketName = bucket || 'frentes-fotos';
-        responseUrl = await uploadPhotoToSupabase(semana, frenteId, fileName, base64, bucketName);
+        // Cada proyecto en su carpeta: las fotos de Pedro A. López no se mezclan con las de Usaquén
+        const carpeta = projectId !== DEFAULT_PROJECT && PROJECT_ID.test(projectId) ? `proyectos/${projectId}/` : '';
+        responseUrl = await uploadPhotoToSupabase(semana, frenteId, fileName, base64, bucketName, carpeta);
       } catch (supErr) {
         console.error("Backend error uploading to Supabase:", supErr);
         supabaseError = supErr.message || String(supErr);

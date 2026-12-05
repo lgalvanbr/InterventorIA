@@ -4,7 +4,7 @@
  */
 
 import { todayLocalIso } from './dates';
-import { CURRENT_PROJECT_ID, isDefaultProject } from '../data/projectSession';
+import { CURRENT_PROJECT_ID, isDefaultProject, apiPath } from '../data/projectSession';
 
 // Carpeta del proyecto en Storage (Usaquén usa la raíz, como siempre)
 const projectFolder = isDefaultProject ? '' : `proyectos/${CURRENT_PROJECT_ID}/`;
@@ -233,7 +233,8 @@ export async function uploadPhotoBlob({ blob, semana, frenteId, fileName, supaba
     }
   }
 
-  const res = await fetch('/api/upload-photo', {
+  // Respaldo por el servidor (con ?proyecto=, para que guarde en la carpeta del proyecto)
+  const res = await fetch(apiPath('/api/upload-photo'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -379,7 +380,7 @@ export async function uploadPhotoResiliently({
   // 2. Si no subió directamente, usar endpoint serverless /api/upload-photo
   if (!uploadedToCloud) {
     try {
-      const response = await fetch('/api/upload-photo', {
+      const response = await fetch(apiPath('/api/upload-photo'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

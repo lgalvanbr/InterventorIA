@@ -58,3 +58,28 @@ export const ESTADOS_FRENTE = {
   alerta: { label: 'Alerta', color: '#b45309' },
   critico: { label: 'Crítico', color: '#b91c1c' }
 };
+
+// ---------- Ubicación de fotos en la planta: { nivel, x, y, espacio, ficha } (x, y en %) ----------
+// Espacio de la planta que contiene el punto (el más pequeño si hay cajas superpuestas)
+export function espacioEn(plano, x, y) {
+  const dentro = (plano?.espacios || []).filter(s => {
+    const [sx, sy, sw, sh] = s.caja;
+    return x >= sx && x <= sx + sw && y >= sy && y <= sy + sh;
+  });
+  dentro.sort((a, b) => a.caja[2] * a.caja[3] - b.caja[2] * b.caja[3]);
+  return dentro[0] || null;
+}
+
+export const textoUbicacion = (u) => (u ? (u.etiqueta || u.espacio || 'Punto marcado') : '');
+
+// Puntos de registro a partir de las fotos (cada foto guarda el suyo en ubicacion.punto)
+export function puntosDeFotos(fotos) {
+  const m = new Map();
+  (fotos || []).forEach(f => {
+    const u = f?.ubicacion;
+    if (u?.punto && !m.has(u.punto)) {
+      m.set(u.punto, { punto: u.punto, etiqueta: u.etiqueta, nivel: u.nivel, x: u.x, y: u.y, espacio: u.espacio || '', ficha: u.ficha || '' });
+    }
+  });
+  return [...m.values()];
+}
