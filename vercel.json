@@ -39,6 +39,14 @@
       "destination": "/api?path=uploads/:path*"
     },
     {
+      "source": "/p",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/p/:proyecto",
+      "destination": "/index.html"
+    },
+    {
       "source": "/((?!api|uploads|frentes|assets).*)$",
       "destination": "/index.html"
     }
