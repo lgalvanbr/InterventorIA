@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Minus, Plus, Maximize2, Layers, ArrowRight, MapPin } from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
-import { usePlanos, urlFicha, nivelDeFrente, ESTADOS_FRENTE, textoUbicacion } from '../data/planos';
+import { usePlanos, urlFicha, nivelDeFrente, ESTADOS_FRENTE, textoUbicacion, orientacionDe, contornoEdificio } from '../data/planos';
+import { Brujula, Calle } from './OrientacionPlano';
 import { useFichas, fotoUrl, puedeAbrirFicha, abrirFicha } from '../data/fichas';
 import FotoLightbox from './FotoLightbox';
 import { frentePhotoList } from '../data/reportsMerge';
@@ -21,6 +22,7 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
   // Los frentes de los informes semanales pueden no traer nivelPlano: se toma de la configuración
   const nivelOf = (f) => f?.nivelPlano || nivelDeFrente(project, f?.id);
   const conPlano = (f) => !!planos?.niveles?.[nivelOf(f)];
+  const orientacion = orientacionDe(project);
   const [propio, setPropio] = useState(null);
   const elegidoId = activeFrenteId || propio;
   const elegido = niveles.find(f => f.id === elegidoId)
@@ -168,8 +170,22 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
           )}
           {plano && (
             <div className="flex-1 overflow-auto overscroll-contain max-h-[78svh]">
-              <div className="p-3" style={{ width: `${zoom * 100}%` }}>
+              <div className={orientacion.calles ? 'px-9 py-8' : 'p-3'} style={{ width: `${zoom * 100}%` }}>
                 <div className="relative w-full bg-white rounded shadow-sm" style={{ aspectRatio: String(plano.aspecto) }}>
+                  {/* Calles alrededor del edificio y norte */}
+                  {orientacion.calles && (() => {
+                    const b = contornoEdificio(plano);
+                    const cx = `${(b.x0 + b.x1) / 2}%`, cy = `${(b.y0 + b.y1) / 2}%`;
+                    return (
+                      <>
+                        <Calle texto={orientacion.calles.arriba} left={cx} top={`calc(${b.y0}% - 14px)`} />
+                        <Calle texto={orientacion.calles.abajo} left={cx} top={`calc(${b.y1}% + 14px)`} />
+                        <Calle texto={orientacion.calles.izquierda} left={`calc(${b.x0}% - 14px)`} top={cy} angulo={-90} />
+                        <Calle texto={orientacion.calles.derecha} left={`calc(${b.x1}% + 14px)`} top={cy} angulo={90} />
+                      </>
+                    );
+                  })()}
+                  {orientacion.tiene && <Brujula grados={orientacion.norteGrados} size={52} className="absolute left-[4%] top-[42%] z-10 pointer-events-none" />}
                   <img src={plano.img} alt={`Planta clave de ${elegido.alias}`} className="absolute inset-0 w-full h-full object-contain select-none" draggable="false" />
                   {plano.espacios.map(s => {
                     const [x, y, w, h] = s.caja;

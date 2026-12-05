@@ -33,7 +33,7 @@ import { useProject } from '../context/ProjectContext';
 import { contractForFrente, contractInitials } from '../data/projectConfig';
 import WeekPicker from './WeekPicker';
 import { storageKey } from '../data/projectSession';
-import { usaPlanos, usePlanos, nivelDeFrente, textoUbicacion, puntosDeFotos } from '../data/planos';
+import { usaPlanos, usePlanos, nivelDeFrente, textoUbicacion, puntosDeFotos, orientacionDe } from '../data/planos';
 import { sellarFoto, fechaHoraSello, LINEA_PUNTO } from '../utils/sellarFoto';
 import { leerMetadatos } from '../utils/metadatosFoto';
 import UbicacionPlanoPicker, { PlanoConPunto } from './UbicacionPlano';
@@ -549,7 +549,8 @@ export default function InspectorPortal({
         `${project?.marca?.nombreCorto || project?.marca?.nombre || 'Interventoría'} · Semana ${currentReport.numero_semana}`
       ],
       plano: planos?.niveles?.[ubic?.nivel || nivel] || null,
-      ubicacion: ubic
+      ubicacion: ubic,
+      orientacion: orientacionDe(project)
     } : null);
 
     const items = files.map((file, i) => ({
@@ -614,7 +615,8 @@ export default function InspectorPortal({
       lineas,
       plano: ubicacion ? planos?.niveles?.[ubicacion.nivel] : null,
       ubicacion,
-      cubrir: foto.sello.lineas
+      cubrir: foto.sello.lineas,
+      orientacion: orientacionDe(project)
     });
     const url = await uploadPhotoBlob({ blob: nueva, semana, frenteId, fileName, supabaseConfig: getSupabaseConfig() });
     return { url: `${url}?v=${Date.now()}`, sello: { lineas } };

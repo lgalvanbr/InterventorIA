@@ -1,7 +1,8 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MapPin, X, RotateCw, Plus, Minus } from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
-import { usePlanos, nivelDeFrente, espacioEn, textoUbicacion } from '../data/planos';
+import { usePlanos, nivelDeFrente, espacioEn, textoUbicacion, orientacionDe, anguloLegible } from '../data/planos';
+import { Brujula, Calle } from './OrientacionPlano';
 
 // Ubicación de una foto en la planta del nivel:
 //   { punto, etiqueta, nivel, x, y, espacio, ficha }   (x, y en % de la planta sin girar)
@@ -64,14 +65,16 @@ export default function UbicacionPlanoPicker({ frenteId, valor = null, puntos = 
   }, [plano]);
 
   // Recorte al contorno del edificio (cajas de los espacios + margen): la lámina trae mucho blanco
+  const orientacion = orientacionDe(project);
+  // Con calles, el recorte deja margen alrededor del edificio para escribirlas (puede salirse de la lámina)
   const recorte = useMemo(() => {
     const cajas = plano?.espacios?.map(s => s.caja) || [];
     if (!cajas.length) return { x: 0, y: 0, w: 100, h: 100 };
-    const pad = 2;
-    const x0 = Math.max(0, Math.min(...cajas.map(c => c[0])) - pad), y0 = Math.max(0, Math.min(...cajas.map(c => c[1])) - pad);
-    const x1 = Math.min(100, Math.max(...cajas.map(c => c[0] + c[2])) + pad), y1 = Math.min(100, Math.max(...cajas.map(c => c[1] + c[3])) + pad);
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  }, [plano]);
+    const pad = orientacion.calles ? 7 : 2;
+    const x0 = Math.min(...cajas.map(c => c[0])) - pad, y0 = Math.min(...cajas.map(c => c[1])) - pad;
+    const x1 = Math.max(...cajas.map(c => c[0] + c[2])) + pad, y1 = Math.max(...cajas.map(c => c[1] + c[3])) + pad;
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, pad };
+  }, [plano, orientacion.calles]);
   const a = (plano?.aspecto || 1.5) * (recorte.w / recorte.h); // proporción del recorte
   const rot = girar ?? (area.h > area.w && a > 1);
   const aw = Math.max(0, area.w - 16), ah = Math.max(0, area.h - 16);
@@ -156,6 +159,23 @@ export default function UbicacionPlanoPicker({ frenteId, valor = null, puntos = 
                 );
               })}
               {sel && !sel.punto && <Pin {...pantalla(sel.x, sel.y)} />}
+              {/* Calles alrededor del edificio (en el margen del recorte) y norte, siguiendo el giro */}
+              {orientacion.calles && (() => {
+                const m = recorte.pad / 2;
+                const x0 = recorte.x + m, x1 = recorte.x + recorte.w - m, y0 = recorte.y + m, y1 = recorte.y + recorte.h - m;
+                const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+                const giro = rot ? 90 : 0;
+                return [
+                  [orientacion.calles.arriba, cx, y0, 0],
+                  [orientacion.calles.abajo, cx, y1, 0],
+                  [orientacion.calles.izquierda, x0, cy, -90],
+                  [orientacion.calles.derecha, x1, cy, 90]
+                ].map(([texto, px, py, ang]) => {
+                  const { left, top } = pantalla(px, py);
+                  return <Calle key={texto} texto={texto} left={`${left}%`} top={`${top}%`} angulo={anguloLegible(ang + giro)} />;
+                });
+              })()}
+              {orientacion.tiene && <Brujula grados={orientacion.norteGrados + (rot ? 90 : 0)} size={46} className="absolute right-2 top-2 pointer-events-none" />}
             </div>
           </div>
         )}
