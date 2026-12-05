@@ -18,6 +18,30 @@ function cargarImagen(url) {
 }
 
 const ZONA = 'America/Bogota';
+
+// Fuentes de la app (Google Fonts) para el lienzo; si no cargan, se usa la del sistema
+async function cargarFuentes(u) {
+  if (typeof document === 'undefined' || !document.fonts?.load) return;
+  try {
+    await Promise.race([
+      Promise.all([document.fonts.load(`800 ${Math.round(64 * u)}px Archivo`), document.fonts.load(`600 ${Math.round(24 * u)}px Inter`), document.fonts.load(`700 ${Math.round(24 * u)}px Inter`)]),
+      new Promise(r => setTimeout(r, 1500))
+    ]);
+  } catch { /* fuente del sistema */ }
+}
+
+// Posición de la línea del punto en el sello (para volver a sellar)
+export const LINEA_PUNTO = 3;
+
+// "10:51 a. m."
+export function horaSello(ms) {
+  return new Date(ms || Date.now()).toLocaleTimeString('es-CO', { timeZone: ZONA, hour: 'numeric', minute: '2-digit', hour12: true });
+}
+// "sábado, 5 de diciembre de 2026"
+export function fechaLargaSello(ms) {
+  return new Date(ms || Date.now()).toLocaleDateString('es-CO', { timeZone: ZONA, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
 export function fechaSello(ms) {
   const d = new Date(ms || Date.now());
   const fecha = d.toLocaleDateString('es-CO', { timeZone: ZONA, day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -105,46 +129,72 @@ export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = 
   }
 
   // ---- Texto (abajo a la izquierda) ----
+  // Jerarquía tipo "timestamp": hora grande (Archivo), fecha, línea divisoria y datos (Inter).
+  // lineas: [hora, fecha, proyecto · nivel, punto, interventoría · semana]
   const textos = lineas.filter(Boolean);
   if (textos.length) {
-    const t1 = Math.round(30 * u), t2 = Math.round(24 * u);
-    const gap = Math.round(8 * u), pad = Math.round(14 * u);
-    const fuente = (tam, negrita) => `${negrita ? '700' : '500'} ${tam}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
-    const maxAncho = Math.max(W * 0.3, W - 2 * m - anchoPlano - 2 * pad);
+    await cargarFuentes(u);
+    const pad = Math.round(18 * u), gap = Math.round(6 * u), barra = Math.round(7 * u);
+    const sans = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+    const estilo = (i) => {
+      if (i === 0) return { f: `800 ${Math.round(64 * u)}px Archivo, ${sans}`, alto: Math.round(66 * u), color: '#ffffff' };
+      if (i === 1) return { f: `600 ${Math.round(27 * u)}px ${sans}`, alto: Math.round(32 * u), color: '#f1f5f9', divisor: true };
+      if (i === textos.length - 1 && i > 2) return { f: `500 ${Math.round(21 * u)}px ${sans}`, alto: Math.round(27 * u), color: '#cbd5e1' };
+      return { f: `${i === 2 ? 700 : 600} ${Math.round(24 * u)}px ${sans}`, alto: Math.round(30 * u), color: '#ffffff' };
+    };
+    const maxAncho = Math.max(W * 0.3, W - 2 * m - anchoPlano - 2 * pad - barra);
     // Ajusta cada línea al ancho disponible (recorta con …)
     const ajustar = (txt, f) => {
       ctx.font = f;
       if (ctx.measureText(txt).width <= maxAncho) return txt;
-      let s = txt;
-      while (s.length > 4 && ctx.measureText(`${s}…`).width > maxAncho) s = s.slice(0, -1);
-      return `${s}…`;
+      let t = txt;
+      while (t.length > 4 && ctx.measureText(`${t}…`).width > maxAncho) t = t.slice(0, -1);
+      return `${t}…`;
     };
+    const espacioDivisor = Math.round(12 * u);
     const filas = textos.map((txt, i) => {
-      const f = fuente(i === 0 ? t1 : t2, i === 0);
-      const s = ajustar(txt, f);
-      ctx.font = f;
-      return { s, f, alto: i === 0 ? t1 : t2, ancho: ctx.measureText(s).width };
+      const e = estilo(i);
+      const t = ajustar(txt, e.f);
+      ctx.font = e.f;
+      return { ...e, s: t, ancho: ctx.measureText(t).width };
     });
     // Al volver a sellar, el recuadro tapa también el texto anterior (mismas fuentes y posiciones)
     const anchoAnterior = (cubrir || []).filter(Boolean).reduce((max, txt, i) => {
-      const f = fuente(i === 0 ? t1 : t2, i === 0);
-      ctx.font = f;
-      return Math.max(max, ctx.measureText(ajustar(txt, f)).width);
+      const e = estilo(i);
+      ctx.font = e.f;
+      return Math.max(max, ctx.measureText(ajustar(txt, e.f)).width);
     }, 0);
-    const bw = Math.max(anchoAnterior, ...filas.map(f => f.ancho)) + 2 * pad;
-    const bh = filas.reduce((a, f) => a + f.alto, 0) + gap * (filas.length - 1) + 2 * pad;
+    const bw = Math.max(anchoAnterior, ...filas.map(f => f.ancho)) + 2 * pad + barra;
+    const bh = filas.reduce((a, f) => a + f.alto + (f.divisor ? espacioDivisor : 0), 0) + gap * (filas.length - 1) + 2 * pad;
     const bx = m, by = H - m - bh;
-    ctx.fillStyle = cubrir ? '#1f2328' : 'rgba(0,0,0,0.58)';
-    rectRedondeado(ctx, bx, by, bw, bh, 10 * u);
+    ctx.fillStyle = cubrir ? '#15181c' : 'rgba(15,18,22,0.66)';
+    rectRedondeado(ctx, bx, by, bw, bh, 14 * u);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    // Barra de acento a la izquierda
+    ctx.fillStyle = '#f59e0b';
+    rectRedondeado(ctx, bx, by, barra, bh, Math.min(barra / 2, 14 * u));
+    ctx.fill();
     ctx.textBaseline = 'top';
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 3 * u;
+    ctx.shadowOffsetY = 1 * u;
+    const x = bx + barra + pad;
     let y = by + pad;
     filas.forEach(f => {
       ctx.font = f.f;
-      ctx.fillText(f.s, bx + pad, y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.s, x, y);
       y += f.alto + gap;
+      if (f.divisor) {
+        ctx.save();
+        ctx.shadowColor = 'transparent';
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(x, y + espacioDivisor / 2 - u, Math.min(bw - 2 * pad - barra, 520 * u), Math.max(1, 1.5 * u));
+        ctx.restore();
+        y += espacioDivisor;
+      }
     });
+    ctx.shadowColor = 'transparent';
   }
 
   return new Promise((resolve, reject) =>
