@@ -354,6 +354,43 @@ async function syncStoragePhotosIntoReports(reports, scannedFiles = [], customFi
   return updatedReports;
 }
 
+// Árbol de Trimble: solo los campos conocidos, enlaces web y tamaños acotados
+function esEnlaceWeb(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function limpiarArbolTrimble(arbol) {
+  if (!Array.isArray(arbol)) return { ok: false, error: 'Se espera { arbol: [...] }.' };
+  let nodos = 0;
+  let error = '';
+  const texto = (v, max) => String(v ?? '').trim().slice(0, max);
+  const limpiar = (lista, nivel) => {
+    if (nivel > 8) { error = 'El árbol tiene demasiados niveles (máximo 8).'; return []; }
+    return lista.filter(n => n && typeof n === 'object').map(n => {
+      nodos++;
+      const url = texto(n.url, 2000);
+      if (url && !esEnlaceWeb(url)) error = `El enlace de "${texto(n.nombre, 80)}" debe empezar por https://`;
+      return {
+        id: texto(n.id, 60) || `n${nodos}`,
+        tipo: n.tipo === 'documento' ? 'documento' : 'carpeta',
+        nombre: texto(n.nombre, 160) || 'Sin nombre',
+        url,
+        nota: texto(n.nota, 300),
+        hijos: Array.isArray(n.hijos) ? limpiar(n.hijos, nivel + 1) : []
+      };
+    });
+  };
+  const limpio = limpiar(arbol, 1);
+  if (error) return { ok: false, error };
+  if (nodos > 3000) return { ok: false, error: 'El árbol tiene demasiados elementos (máximo 3.000).' };
+  return { ok: true, arbol: limpio, nodos };
+}
+
 function getBody(req) {
   return new Promise((resolve) => {
     let chunks = [];
@@ -806,6 +843,38 @@ export default async function handler(req, res) {
     } catch (err) {
       res.status(500).json({ error: 'Failed to process upload' });
     }
+    return;
+  }
+
+  // Árbol de documentos en Trimble Connect (por especialidad), fila trimble__<proyecto>
+  if (pathname === '/api/trimble') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'GET') {
+      res.status(200).json((await getProjectInfoFromSupabase(scopedRow('trimble'))) || {});
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Método no permitido.' });
+      return;
+    }
+    const body = await getBody(req);
+    const limpio = limpiarArbolTrimble(body?.arbol);
+    if (!limpio.ok) {
+      res.status(400).json({ error: limpio.error });
+      return;
+    }
+    const proyectoUrl = String(body?.proyectoUrl || '').trim().slice(0, 2000);
+    if (proyectoUrl && !esEnlaceWeb(proyectoUrl)) {
+      res.status(400).json({ error: 'El enlace del proyecto debe empezar por https://' });
+      return;
+    }
+    const actualizado = new Date().toISOString();
+    const ok = await saveProjectInfoToSupabase({ arbol: limpio.arbol, proyectoUrl, actualizado }, scopedRow('trimble'));
+    if (!ok) {
+      res.status(502).json({ error: 'No se pudo guardar en la nube.' });
+      return;
+    }
+    res.status(200).json({ success: true, actualizado, nodos: limpio.nodos });
     return;
   }
 

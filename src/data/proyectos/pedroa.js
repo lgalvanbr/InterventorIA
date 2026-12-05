@@ -12,6 +12,8 @@
 // POR DEFINIR: número del contrato, nombre y dominio de correo del consultor, datos y dominio
 // de la interventoría, plazo contractual de respuesta a oficios y la ubicación exacta en el mapa.
 
+import { ARBOL_TRIMBLE_PEDROA } from './pedroa_trimble.js';
+
 const LAT = '4.601600';
 const LNG = '-74.074200';
 
@@ -118,6 +120,13 @@ export const PEDROA_CONFIG = {
     // otro lado de la Av. Jiménez en el costado norte, fachada occidente sobre la Carrera 8.ª,
     // accesos sobre la Séptima, fachada sur hacia la Calle 12C)
     calles: { arriba: 'Av. Jiménez', derecha: 'Carrera 7.ª', abajo: 'Calle 12C', izquierda: 'Carrera 8.ª' }
+  },
+  // Documentos en Trimble Connect: árbol por especialidad para que cada especialista encuentre el
+  // documento y copie su enlace (vista Documentos Trimble). proyectoUrl: enlace al proyecto en
+  // Trimble Connect, cuando se tenga (también se puede pegar desde la app).
+  trimble: {
+    proyectoUrl: '',
+    arbol: ARBOL_TRIMBLE_PEDROA
   },
   // Registro fotográfico por niveles: se ve dentro de InterventorIA (vista Fichas fotográficas y
   // fotos del espacio en los planos). Los datos se generan con scripts/proyectos/pedroa_fichas.py;
