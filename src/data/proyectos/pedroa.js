@@ -110,7 +110,14 @@ export const PEDROA_CONFIG = {
   },
   // Planos por nivel (plantas clave de las fichas): reemplazan el mapa geográfico en toda la app
   planos: {
-    url: '/proyectos/pedroa/planos/planos.json'
+    url: '/proyectos/pedroa/planos/planos.json',
+    // Norte real respecto de "arriba" en la planta (grados, horario +): flecha de norte de las láminas
+    // de Revit (apunta ~39° a la izquierda de arriba)
+    norteGrados: -39,
+    // Calles que rodean el edificio, por lado de la planta (de las fichas: Palacio San Francisco al
+    // otro lado de la Av. Jiménez en el costado norte, fachada occidente sobre la Carrera 8.ª,
+    // accesos sobre la Séptima, fachada sur hacia la Calle 12C)
+    calles: { arriba: 'Av. Jiménez', derecha: 'Carrera 7.ª', abajo: 'Calle 12C', izquierda: 'Carrera 8.ª' }
   },
   // Registro fotográfico por niveles: se ve dentro de InterventorIA (vista Fichas fotográficas y
   // fotos del espacio en los planos). Los datos se generan con scripts/proyectos/pedroa_fichas.py;

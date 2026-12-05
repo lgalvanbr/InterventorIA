@@ -59,6 +59,23 @@ export const ESTADOS_FRENTE = {
   critico: { label: 'Crítico', color: '#b91c1c' }
 };
 
+// Orientación del proyecto (norte y calles), si la tiene
+export const orientacionDe = (project) => ({
+  norteGrados: Number(project?.planos?.norteGrados) || 0,
+  calles: project?.planos?.calles || null,
+  tiene: Number.isFinite(Number(project?.planos?.norteGrados)) || !!project?.planos?.calles
+});
+
+// Contorno del edificio en la planta (cajas de los espacios), en %
+export function contornoEdificio(plano) {
+  const cajas = plano?.espacios?.map(s => s.caja) || [];
+  if (!cajas.length) return { x0: 0, y0: 0, x1: 100, y1: 100 };
+  return {
+    x0: Math.min(...cajas.map(c => c[0])), y0: Math.min(...cajas.map(c => c[1])),
+    x1: Math.max(...cajas.map(c => c[0] + c[2])), y1: Math.max(...cajas.map(c => c[1] + c[3]))
+  };
+}
+
 // ---------- Ubicación de fotos en la planta: { nivel, x, y, espacio, ficha } (x, y en %) ----------
 // Espacio de la planta que contiene el punto (el más pequeño si hay cajas superpuestas)
 export function espacioEn(plano, x, y) {
@@ -83,3 +100,11 @@ export function puntosDeFotos(fotos) {
   });
   return [...m.values()];
 }
+
+// Ángulo legible (el texto nunca queda de cabeza)
+export const anguloLegible = (a) => {
+  let g = ((a + 180) % 360 + 360) % 360 - 180;
+  if (g > 90) g -= 180;
+  if (g < -90) g += 180;
+  return g;
+};
