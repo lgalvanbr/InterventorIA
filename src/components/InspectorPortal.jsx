@@ -445,7 +445,7 @@ export default function InspectorPortal({
     const update = (patch) => setUploads(prev => prev.map(u => (u.id === item.id ? { ...u, ...patch } : u)));
     try {
       update({ status: 'compressing', error: null });
-      const comprimida = await compressImageToBlob(item.file, { maxDimension: 1600, quality: 0.8, thumbDimension: 400 });
+      const comprimida = await compressImageToBlob(item.file, { maxDimension: 1280, quality: 0.72, thumbDimension: 400 });
       const { thumbBlob } = comprimida;
       // Sello sobre la foto; si falla, se sube sin sello antes que perder la foto
       const blob = item.sello
