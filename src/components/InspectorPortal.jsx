@@ -34,6 +34,7 @@ import WeekPicker from './WeekPicker';
 import { storageKey } from '../data/projectSession';
 import { usaPlanos, usePlanos, nivelDeFrente, textoUbicacion, puntosDeFotos } from '../data/planos';
 import { sellarFoto, fechaSello } from '../utils/sellarFoto';
+import { leerMetadatos } from '../utils/metadatosFoto';
 import UbicacionPlanoPicker, { PlanoConPunto } from './UbicacionPlano';
 
 // Novedades frecuentes para la bitácora (un toque)
@@ -500,9 +501,12 @@ export default function InspectorPortal({
     // Datos del sello: hora de la foto (la del archivo; con la cámara es el momento de la toma)
     const nivel = nivelDeFrente(project, selectedFrenteId);
     const ubic = conPlanos ? ubicacionActual : null;
-    const datosSello = (file) => (conPlanos && sellar ? {
+    // Si la foto ya trae sello de otra app (Timestamp…) no se le pone otro; la hora es la de la toma (EXIF)
+    const metas = conPlanos && sellar ? await Promise.all(files.map(leerMetadatos)) : [];
+    const yaSelladas = metas.filter(m => m.selloDetectado);
+    const datosSello = (file, i) => (conPlanos && sellar && !metas[i]?.selloDetectado ? {
       lineas: [
-        fechaSello(file.lastModified || Date.now()),
+        fechaSello(metas[i]?.fechaOriginal || file.lastModified || Date.now()),
         `${project?.nombre || ''}${activeFrente ? ` · ${activeFrente.alias || activeFrente.eje || ''}` : ''}`,
         ubic ? `Punto ${textoUbicacion(ubic)}${ubic.ficha ? ` · ficha ${ubic.ficha}` : ''}` : 'Sin punto marcado en el plano',
         `${project?.marca?.nombreCorto || project?.marca?.nombre || 'Interventoría'} · Semana ${currentReport.numero_semana}`
@@ -521,8 +525,13 @@ export default function InspectorPortal({
       semana: currentReport.numero_semana,
       date: activeDateStr || todayIso,
       ubicacion: ubic,
-      sello: datosSello(file)
+      sello: datosSello(file, i)
     }));
+    if (yaSelladas.length) {
+      showToast(yaSelladas.length === files.length
+        ? `Ya trae${files.length > 1 ? 'n' : ''} sello (${yaSelladas[0].app}): se sube${files.length > 1 ? 'n' : ''} sin otro.`
+        : `${yaSelladas.length} de ${files.length} ya traían sello (${yaSelladas[0].app}): a esas no se les agrega otro.`);
+    }
     setUploads(prev => [...prev, ...items]);
     await runWithConcurrency(items, UPLOAD_CONCURRENCY, processUpload);
   };
@@ -885,7 +894,7 @@ export default function InspectorPortal({
               <input type="checkbox" checked={sellar} onChange={(e) => setSellar(e.target.checked)} className="h-5 w-5 rounded border-slate-300 text-primary focus:ring-primary" />
               <span className="flex-1">
                 <b>Agregar sello</b> a las fotos: fecha, hora, punto y mini-plano
-                <span className="block text-xs text-slate-500">Desactívalo si subes de la galería fotos que ya traen sello (Timestamp).</span>
+                <span className="block text-xs text-slate-500">Si la foto ya trae sello de Timestamp u otra app, se detecta y no se le pone otro.</span>
               </span>
             </label>
           )}
