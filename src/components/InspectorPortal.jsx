@@ -34,7 +34,7 @@ import { contractForFrente, contractInitials } from '../data/projectConfig';
 import WeekPicker from './WeekPicker';
 import { storageKey } from '../data/projectSession';
 import { usaPlanos, usePlanos, nivelDeFrente, textoUbicacion, puntosDeFotos } from '../data/planos';
-import { sellarFoto, horaSello, fechaLargaSello, LINEA_PUNTO } from '../utils/sellarFoto';
+import { sellarFoto, fechaHoraSello, LINEA_PUNTO } from '../utils/sellarFoto';
 import { leerMetadatos } from '../utils/metadatosFoto';
 import UbicacionPlanoPicker, { PlanoConPunto } from './UbicacionPlano';
 
@@ -144,7 +144,7 @@ export default function InspectorPortal({
   const conPlanos = usaPlanos(project);
   const [ubicacionActual, setUbicacionActualState] = useState(null);
   const [pickerUbicacion, setPickerUbicacion] = useState(null); // { modo: 'actual' } | { modo: 'foto', fotoId }
-  const lineaPunto = (u) => (u ? `Punto ${textoUbicacion(u)}${u.ficha ? ` · ficha ${u.ficha}` : ''}` : 'Sin punto marcado en el plano');
+  const lineaPunto = (u) => (u ? `Punto ${textoUbicacion(u)}${u.ficha ? ` · ${u.ficha}` : ''}` : 'Sin punto en el plano');
   // Copia de las fotos selladas en el teléfono (galería / Fotos): se juntan y se guardan con un toque
   const [guardarEnTel, setGuardarEnTelState] = useState(() => {
     try { return localStorage.getItem(storageKey('portal_guardar_tel')) !== '0'; } catch { return true; }
@@ -542,9 +542,9 @@ export default function InspectorPortal({
     const yaSelladas = metas.filter(m => m.selloDetectado);
     const datosSello = (file, i) => (conPlanos && sellar && !metas[i]?.selloDetectado ? {
       lineas: [
-        horaSello(metas[i]?.fechaOriginal || file.lastModified || Date.now()),
-        fechaLargaSello(metas[i]?.fechaOriginal || file.lastModified || Date.now()),
-        `${project?.nombre || ''}${activeFrente ? ` · ${activeFrente.alias || activeFrente.eje || ''}` : ''}`,
+        fechaHoraSello(metas[i]?.fechaOriginal || file.lastModified || Date.now()),
+        project?.nombre || '',
+        activeFrente ? (activeFrente.alias || activeFrente.eje || '') : '',
         lineaPunto(ubic),
         `${project?.marca?.nombreCorto || project?.marca?.nombre || 'Interventoría'} · Semana ${currentReport.numero_semana}`
       ],
