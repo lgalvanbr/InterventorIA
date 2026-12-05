@@ -48,6 +48,7 @@ const InspectorPortal = lazyWithRetry(() => import('./components/InspectorPortal
 const MapView = lazyWithRetry(() => import('./components/MapView'));
 const ProjectInfo = lazyWithRetry(() => import('./components/ProjectInfo'));
 const FichasView = lazyWithRetry(() => import('./components/FichasView'));
+const TrimbleView = lazyWithRetry(() => import('./components/TrimbleView'));
 
 // Componente visual elegante de carga para transiciones entre módulos
 function ViewLoadingFallback() {
@@ -747,6 +748,10 @@ export default function App() {
 
         {view === 'fichas' && (
           <FichasView fichaInicial={fichaPedida} />
+        )}
+
+        {view === 'trimble' && (
+          <TrimbleView isContractorMode={isContractorMode} />
         )}
 
         {view === 'weekly-reports' && (
