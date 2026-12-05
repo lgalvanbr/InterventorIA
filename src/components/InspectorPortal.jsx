@@ -17,7 +17,8 @@ import {
   ClipboardPaste,
   ClipboardList,
   Plus,
-  MapPin
+  MapPin,
+  Download
 } from 'lucide-react';
 import {
   compressImageToBlob,
@@ -33,7 +34,7 @@ import { contractForFrente, contractInitials } from '../data/projectConfig';
 import WeekPicker from './WeekPicker';
 import { storageKey } from '../data/projectSession';
 import { usaPlanos, usePlanos, nivelDeFrente, textoUbicacion, puntosDeFotos } from '../data/planos';
-import { sellarFoto, fechaSello } from '../utils/sellarFoto';
+import { sellarFoto, fechaHoraSello, LINEA_PUNTO } from '../utils/sellarFoto';
 import { leerMetadatos } from '../utils/metadatosFoto';
 import UbicacionPlanoPicker, { PlanoConPunto } from './UbicacionPlano';
 
@@ -143,6 +144,37 @@ export default function InspectorPortal({
   const conPlanos = usaPlanos(project);
   const [ubicacionActual, setUbicacionActualState] = useState(null);
   const [pickerUbicacion, setPickerUbicacion] = useState(null); // { modo: 'actual' } | { modo: 'foto', fotoId }
+  const lineaPunto = (u) => (u ? `Punto ${textoUbicacion(u)}${u.ficha ? ` · ${u.ficha}` : ''}` : 'Sin punto en el plano');
+  // Copia de las fotos selladas en el teléfono (galería / Fotos): se juntan y se guardan con un toque
+  const [guardarEnTel, setGuardarEnTelState] = useState(() => {
+    try { return localStorage.getItem(storageKey('portal_guardar_tel')) !== '0'; } catch { return true; }
+  });
+  const setGuardarEnTel = (v) => {
+    setGuardarEnTelState(v);
+    try { localStorage.setItem(storageKey('portal_guardar_tel'), v ? '1' : '0'); } catch { /* ignorar */ }
+  };
+  const [porGuardar, setPorGuardar] = useState([]); // File[] listos para guardar
+  const guardarEnTelefono = async (archivos) => {
+    if (!archivos.length) return true;
+    try {
+      if (navigator.canShare?.({ files: archivos })) {
+        await navigator.share({ files: archivos, title: 'Fotos de obra' });
+      } else {
+        archivos.forEach(f => {
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(f);
+          a.download = f.name;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+        });
+      }
+      return true;
+    } catch (err) {
+      if (err?.name !== 'AbortError') showToast('No se pudo guardar en el teléfono.', 'error');
+      return false;
+    }
+  };
   // Sello en la foto (fecha, hora, nivel, punto y mini-planta): se recuerda en este celular
   const { planos } = usePlanos();
   const [sellar, setSellarState] = useState(() => {
@@ -458,6 +490,9 @@ export default function InspectorPortal({
         dateStr: item.date,
         originalName: 'foto.jpg'
       });
+      if (item.guardarEnTel) {
+        setPorGuardar(prev => [...prev, new File([blob], fileName.replace(/\.jpe?g$/i, '') + '.jpg', { type: 'image/jpeg' })]);
+      }
       const url = await uploadPhotoBlob({
         blob,
         semana: item.semana,
@@ -483,7 +518,8 @@ export default function InspectorPortal({
         date: item.date,
         semana: item.semana,
         category: 'avance',
-        ...(item.ubicacion ? { ubicacion: item.ubicacion } : {})
+        ...(item.ubicacion ? { ubicacion: item.ubicacion } : {}),
+        ...(item.sello && blob !== comprimida.blob ? { sello: { lineas: item.sello.lineas } } : {})
       });
       URL.revokeObjectURL(item.previewUrl);
       setUploads(prev => prev.filter(u => u.id !== item.id));
@@ -506,9 +542,10 @@ export default function InspectorPortal({
     const yaSelladas = metas.filter(m => m.selloDetectado);
     const datosSello = (file, i) => (conPlanos && sellar && !metas[i]?.selloDetectado ? {
       lineas: [
-        fechaSello(metas[i]?.fechaOriginal || file.lastModified || Date.now()),
-        `${project?.nombre || ''}${activeFrente ? ` · ${activeFrente.alias || activeFrente.eje || ''}` : ''}`,
-        ubic ? `Punto ${textoUbicacion(ubic)}${ubic.ficha ? ` · ficha ${ubic.ficha}` : ''}` : 'Sin punto marcado en el plano',
+        fechaHoraSello(metas[i]?.fechaOriginal || file.lastModified || Date.now()),
+        project?.nombre || '',
+        activeFrente ? (activeFrente.alias || activeFrente.eje || '') : '',
+        lineaPunto(ubic),
         `${project?.marca?.nombreCorto || project?.marca?.nombre || 'Interventoría'} · Semana ${currentReport.numero_semana}`
       ],
       plano: planos?.niveles?.[ubic?.nivel || nivel] || null,
@@ -525,7 +562,8 @@ export default function InspectorPortal({
       semana: currentReport.numero_semana,
       date: activeDateStr || todayIso,
       ubicacion: ubic,
-      sello: datosSello(file, i)
+      sello: datosSello(file, i),
+      guardarEnTel: conPlanos && guardarEnTel
     }));
     if (yaSelladas.length) {
       showToast(yaSelladas.length === files.length
@@ -560,7 +598,30 @@ export default function InspectorPortal({
     scheduleAutosave();
   };
 
+
+  // Vuelve a dibujar el sello de una foto ya subida (tapa el anterior) y la reemplaza en Storage
+  const resellarFoto = async (foto, ubicacion) => {
+    const m = /\/object\/public\/[^/]+\/([^?]+)/.exec(foto.url || '');
+    if (!m || !foto.sello?.lineas) return null;
+    const partes = decodeURIComponent(m[1]).split('/');
+    const fileName = partes.pop();
+    const frenteId = (partes.pop() || '').replace(/^frente_/, '');
+    const semana = (partes.pop() || '').replace(/^semana_/, '');
+    const original = await (await fetch(`${foto.url.split('?')[0]}?t=${Date.now()}`, { cache: 'no-store' })).blob();
+    const lineas = [...foto.sello.lineas];
+    lineas[LINEA_PUNTO] = lineaPunto(ubicacion);
+    const nueva = await sellarFoto(original, {
+      lineas,
+      plano: ubicacion ? planos?.niveles?.[ubicacion.nivel] : null,
+      ubicacion,
+      cubrir: foto.sello.lineas
+    });
+    const url = await uploadPhotoBlob({ blob: nueva, semana, frenteId, fileName, supabaseConfig: getSupabaseConfig() });
+    return { url: `${url}?v=${Date.now()}`, sello: { lineas } };
+  };
+
   const handleUbicacionFoto = async (photoId, ubicacion) => {
+    const anterior = fotosRef.current.find(f => f.id === photoId);
     const next = fotosRef.current.map(f => {
       if (f.id !== photoId) return f;
       const { ubicacion: _prev, ...rest } = f;
@@ -570,6 +631,34 @@ export default function InspectorPortal({
     setFotos(next);
     markDirty();
     try { await saveCurrent({ silent: true }); } catch { /* queda en cola */ }
+
+    // Si la foto tiene sello de la app, se actualiza con el punto nuevo (planta y referencia)
+    if (conPlanos && anterior?.sello?.lineas) {
+      try {
+        showToast('Actualizando el sello de la foto…');
+        const cambio = await resellarFoto(anterior, ubicacion);
+        if (cambio) {
+          const conSello = fotosRef.current.map(f => (f.id === photoId ? { ...f, ...cambio } : f));
+          fotosRef.current = conSello;
+          setFotos(conSello);
+          markDirty();
+          await saveCurrent({ silent: true });
+          showToast('Sello actualizado con el punto en el plano.');
+        }
+      } catch (err) {
+        console.error('No se pudo actualizar el sello:', err);
+        showToast('Se guardó el punto, pero no se pudo actualizar el sello de la imagen.', 'error');
+      }
+    }
+  };
+
+  // Antes de tomar fotos con sello y sin punto: primero se marca el punto en el plano
+  const abrirCaptura = (inputRef) => {
+    if (conPlanos && sellar && !ubicacionActual) {
+      setPickerUbicacion({ modo: 'antes', inputRef });
+      return;
+    }
+    inputRef.current?.click();
   };
 
   const closeViewer = async () => {
@@ -650,6 +739,16 @@ export default function InspectorPortal({
   const activeUploads = uploads.filter(u => u.status !== 'error').length;
   const failedUploads = uploads.filter(u => u.status === 'error').length;
   const viewerPhoto = fotos.find(f => f.id === viewerPhotoId) || null;
+  const [archivoVisor, setArchivoVisor] = useState(null);
+  useEffect(() => {
+    setArchivoVisor(null);
+    if (!viewerPhoto?.url) return undefined;
+    let vivo = true;
+    fetch(viewerPhoto.url, { cache: 'no-store' }).then(r => (r.ok ? r.blob() : null)).then(b => {
+      if (vivo && b) setArchivoVisor(new File([b], `${(viewerPhoto.url.split('?')[0].split('/').pop() || 'foto').replace(/\.jpe?g$/i, '')}.jpg`, { type: b.type || 'image/jpeg' }));
+    }).catch(() => {});
+    return () => { vivo = false; };
+  }, [viewerPhoto?.url]); // eslint-disable-line react-hooks/exhaustive-deps
   const otherDayNotes = bitacoraNotes
     .filter(n => n.date !== activeDateStr && n.note?.trim())
     .sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -861,14 +960,14 @@ export default function InspectorPortal({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => abrirCaptura(cameraInputRef)}
               className="h-14 rounded-xl bg-primary hover:bg-primary-container active:scale-[0.98] text-white font-bold flex items-center justify-center gap-2 transition"
             >
               <Camera size={20} /> Tomar foto
             </button>
             <button
               type="button"
-              onClick={() => galleryInputRef.current?.click()}
+              onClick={() => abrirCaptura(galleryInputRef)}
               className="h-14 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-800 font-bold flex items-center justify-center gap-2 transition"
             >
               <Images size={20} /> Galería
@@ -897,6 +996,21 @@ export default function InspectorPortal({
                 <span className="block text-xs text-slate-500">Si la foto ya trae sello de Timestamp u otra app, se detecta y no se le pone otro.</span>
               </span>
             </label>
+          )}
+          {conPlanos && (
+            <label className="min-h-[44px] flex items-center gap-3 px-1 text-sm text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={guardarEnTel} onChange={(e) => setGuardarEnTel(e.target.checked)} className="h-5 w-5 rounded border-slate-300 text-primary focus:ring-primary" />
+              <span className="flex-1"><b>Guardar copia en el teléfono</b> (con sello)</span>
+            </label>
+          )}
+          {porGuardar.length > 0 && (
+            <button
+              type="button"
+              onClick={async () => { const lista = porGuardar; if (await guardarEnTelefono(lista)) setPorGuardar(prev => prev.filter(f => !lista.includes(f))); }}
+              className="min-h-[48px] rounded-xl bg-emerald-600 text-white font-bold flex items-center justify-center gap-2"
+            >
+              <Download size={18} aria-hidden="true" /> Guardar {porGuardar.length} {porGuardar.length === 1 ? 'foto' : 'fotos'} en el teléfono
+            </button>
           )}
 
           {visiblePhotos.length === 0 && visibleUploads.length === 0 ? (
@@ -1230,6 +1344,15 @@ export default function InspectorPortal({
             <div className="flex gap-2">
               <button
                 type="button"
+                onClick={() => archivoVisor && guardarEnTelefono([archivoVisor])}
+                disabled={!archivoVisor}
+                aria-label="Guardar en el teléfono"
+                className="h-11 w-11 shrink-0 rounded-xl bg-white/15 text-white grid place-items-center disabled:opacity-40"
+              >
+                <Download size={18} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
                 onClick={() => handleDeletePhoto(viewerPhoto.id)}
                 className="h-11 px-4 rounded-xl bg-red-600/90 text-white text-sm font-bold inline-flex items-center gap-1.5"
               >
@@ -1248,13 +1371,20 @@ export default function InspectorPortal({
           frenteId={selectedFrenteId}
           puntos={puntosRegistro}
           valor={pickerUbicacion.modo === 'foto' ? (fotos.find(f => f.id === pickerUbicacion.fotoId)?.ubicacion || null) : ubicacionActual}
-          titulo={pickerUbicacion.modo === 'foto' ? 'Ubicación de esta foto' : 'Dónde tomas las fotos'}
+          titulo={pickerUbicacion.modo === 'foto' ? 'Ubicación de esta foto' : pickerUbicacion.modo === 'antes' ? 'Primero marca dónde estás' : 'Dónde tomas las fotos'}
           onCerrar={() => setPickerUbicacion(null)}
           onGuardar={(u) => {
             if (pickerUbicacion.modo === 'foto') handleUbicacionFoto(pickerUbicacion.fotoId, u);
             else setUbicacionActual(u);
             setPickerUbicacion(null);
+            // Viene de "Tomar foto" / "Galería": con el punto ya marcado se abre la cámara o la galería
+            if (pickerUbicacion.modo === 'antes') pickerUbicacion.inputRef.current?.click();
           }}
+          onSinPunto={pickerUbicacion.modo === 'antes' ? () => {
+            const ref = pickerUbicacion.inputRef;
+            setPickerUbicacion(null);
+            ref.current?.click();
+          } : null}
         />
       )}
 
