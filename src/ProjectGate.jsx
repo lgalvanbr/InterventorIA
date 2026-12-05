@@ -1,7 +1,7 @@
 import React, { useEffect, useState, Suspense } from 'react';
 import App from './App.jsx';
 import { ProjectContext } from './context/ProjectContext';
-import { CURRENT_PROJECT_ID, isDefaultProject } from './data/projectSession';
+import { CURRENT_PROJECT_ID, isDefaultProject, isProjectPickerPath } from './data/projectSession';
 import { USAQUEN_CONFIG } from './data/proyectos/usaquen';
 import { applyBrand, applyBrandIcon } from './utils/brand';
 import { lazyWithRetry } from './utils/lazyWithRetry';
@@ -10,7 +10,8 @@ import { InterventorIAMark } from './components/InterventorIAMark';
 const ProjectSelector = lazyWithRetry(() => import('./components/ProjectSelector'));
 const ProjectAssistant = lazyWithRetry(() => import('./components/ProjectAssistant'));
 
-const mode = new URLSearchParams(window.location.search).get('mode');
+// /p (ruta corta) equivale a ?mode=proyectos
+const mode = new URLSearchParams(window.location.search).get('mode') || (isProjectPickerPath() ? 'proyectos' : null);
 
 function FullScreenMessage({ children }) {
   return (
