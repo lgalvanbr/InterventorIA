@@ -47,11 +47,13 @@ function recorteEdificio(plano) {
 
 /**
  * @param {Blob} blob foto JPEG ya comprimida
- * @param {{ lineas: string[], plano?: object, ubicacion?: object, calidad?: number }} opciones
+ * @param {{ lineas: string[], plano?: object, ubicacion?: object, calidad?: number, cubrir?: string[] }} opciones
  *   lineas: textos del sello (la primera va en negrita); plano: nivel de planos.json; ubicacion: { x, y }
+ *   cubrir: líneas del sello anterior, al volver a sellar una foto ya sellada: el recuadro nuevo se
+ *   dibuja opaco y al menos tan ancho como el anterior, para taparlo por completo
  * @returns {Promise<Blob>} foto con el sello
  */
-export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = null, calidad = 0.82 } = {}) {
+export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = null, calidad = 0.82, cubrir = null } = {}) {
   const foto = await createImageBitmap(blob);
   const W = foto.width, H = foto.height;
   const canvas = document.createElement('canvas');
@@ -77,7 +79,7 @@ export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = 
       const pw = Math.round(sw * escala), ph = Math.round(sh * escala);
       const pad = Math.round(8 * u);
       const bx = W - m - pw - 2 * pad, by = H - m - ph - 2 * pad;
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillStyle = cubrir ? '#ffffff' : 'rgba(255,255,255,0.92)';
       rectRedondeado(ctx, bx, by, pw + 2 * pad, ph + 2 * pad, 10 * u);
       ctx.fill();
       ctx.drawImage(img, sx, sy, sw, sh, bx + pad, by + pad, pw, ph);
@@ -123,10 +125,16 @@ export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = 
       ctx.font = f;
       return { s, f, alto: i === 0 ? t1 : t2, ancho: ctx.measureText(s).width };
     });
-    const bw = Math.max(...filas.map(f => f.ancho)) + 2 * pad;
+    // Al volver a sellar, el recuadro tapa también el texto anterior (mismas fuentes y posiciones)
+    const anchoAnterior = (cubrir || []).filter(Boolean).reduce((max, txt, i) => {
+      const f = fuente(i === 0 ? t1 : t2, i === 0);
+      ctx.font = f;
+      return Math.max(max, ctx.measureText(ajustar(txt, f)).width);
+    }, 0);
+    const bw = Math.max(anchoAnterior, ...filas.map(f => f.ancho)) + 2 * pad;
     const bh = filas.reduce((a, f) => a + f.alto, 0) + gap * (filas.length - 1) + 2 * pad;
     const bx = m, by = H - m - bh;
-    ctx.fillStyle = 'rgba(0,0,0,0.58)';
+    ctx.fillStyle = cubrir ? '#1f2328' : 'rgba(0,0,0,0.58)';
     rectRedondeado(ctx, bx, by, bw, bh, 10 * u);
     ctx.fill();
     ctx.fillStyle = '#ffffff';

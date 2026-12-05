@@ -483,7 +483,8 @@ export default function InspectorPortal({
         date: item.date,
         semana: item.semana,
         category: 'avance',
-        ...(item.ubicacion ? { ubicacion: item.ubicacion } : {})
+        ...(item.ubicacion ? { ubicacion: item.ubicacion } : {}),
+        ...(item.sello && blob !== comprimida.blob ? { sello: { lineas: item.sello.lineas } } : {})
       });
       URL.revokeObjectURL(item.previewUrl);
       setUploads(prev => prev.filter(u => u.id !== item.id));
@@ -560,7 +561,31 @@ export default function InspectorPortal({
     scheduleAutosave();
   };
 
+  const lineaPunto = (u) => (u ? `Punto ${textoUbicacion(u)}${u.ficha ? ` · ficha ${u.ficha}` : ''}` : 'Sin punto marcado en el plano');
+
+  // Vuelve a dibujar el sello de una foto ya subida (tapa el anterior) y la reemplaza en Storage
+  const resellarFoto = async (foto, ubicacion) => {
+    const m = /\/object\/public\/[^/]+\/([^?]+)/.exec(foto.url || '');
+    if (!m || !foto.sello?.lineas) return null;
+    const partes = decodeURIComponent(m[1]).split('/');
+    const fileName = partes.pop();
+    const frenteId = (partes.pop() || '').replace(/^frente_/, '');
+    const semana = (partes.pop() || '').replace(/^semana_/, '');
+    const original = await (await fetch(`${foto.url.split('?')[0]}?t=${Date.now()}`, { cache: 'no-store' })).blob();
+    const lineas = [...foto.sello.lineas];
+    lineas[2] = lineaPunto(ubicacion);
+    const nueva = await sellarFoto(original, {
+      lineas,
+      plano: ubicacion ? planos?.niveles?.[ubicacion.nivel] : null,
+      ubicacion,
+      cubrir: foto.sello.lineas
+    });
+    const url = await uploadPhotoBlob({ blob: nueva, semana, frenteId, fileName, supabaseConfig: getSupabaseConfig() });
+    return { url: `${url}?v=${Date.now()}`, sello: { lineas } };
+  };
+
   const handleUbicacionFoto = async (photoId, ubicacion) => {
+    const anterior = fotosRef.current.find(f => f.id === photoId);
     const next = fotosRef.current.map(f => {
       if (f.id !== photoId) return f;
       const { ubicacion: _prev, ...rest } = f;
@@ -570,6 +595,34 @@ export default function InspectorPortal({
     setFotos(next);
     markDirty();
     try { await saveCurrent({ silent: true }); } catch { /* queda en cola */ }
+
+    // Si la foto tiene sello de la app, se actualiza con el punto nuevo (planta y referencia)
+    if (conPlanos && anterior?.sello?.lineas) {
+      try {
+        showToast('Actualizando el sello de la foto…');
+        const cambio = await resellarFoto(anterior, ubicacion);
+        if (cambio) {
+          const conSello = fotosRef.current.map(f => (f.id === photoId ? { ...f, ...cambio } : f));
+          fotosRef.current = conSello;
+          setFotos(conSello);
+          markDirty();
+          await saveCurrent({ silent: true });
+          showToast('Sello actualizado con el punto en el plano.');
+        }
+      } catch (err) {
+        console.error('No se pudo actualizar el sello:', err);
+        showToast('Se guardó el punto, pero no se pudo actualizar el sello de la imagen.', 'error');
+      }
+    }
+  };
+
+  // Antes de tomar fotos con sello y sin punto: primero se marca el punto en el plano
+  const abrirCaptura = (inputRef) => {
+    if (conPlanos && sellar && !ubicacionActual) {
+      setPickerUbicacion({ modo: 'antes', inputRef });
+      return;
+    }
+    inputRef.current?.click();
   };
 
   const closeViewer = async () => {
@@ -861,14 +914,14 @@ export default function InspectorPortal({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => abrirCaptura(cameraInputRef)}
               className="h-14 rounded-xl bg-primary hover:bg-primary-container active:scale-[0.98] text-white font-bold flex items-center justify-center gap-2 transition"
             >
               <Camera size={20} /> Tomar foto
             </button>
             <button
               type="button"
-              onClick={() => galleryInputRef.current?.click()}
+              onClick={() => abrirCaptura(galleryInputRef)}
               className="h-14 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-800 font-bold flex items-center justify-center gap-2 transition"
             >
               <Images size={20} /> Galería
@@ -1248,13 +1301,20 @@ export default function InspectorPortal({
           frenteId={selectedFrenteId}
           puntos={puntosRegistro}
           valor={pickerUbicacion.modo === 'foto' ? (fotos.find(f => f.id === pickerUbicacion.fotoId)?.ubicacion || null) : ubicacionActual}
-          titulo={pickerUbicacion.modo === 'foto' ? 'Ubicación de esta foto' : 'Dónde tomas las fotos'}
+          titulo={pickerUbicacion.modo === 'foto' ? 'Ubicación de esta foto' : pickerUbicacion.modo === 'antes' ? 'Primero marca dónde estás' : 'Dónde tomas las fotos'}
           onCerrar={() => setPickerUbicacion(null)}
           onGuardar={(u) => {
             if (pickerUbicacion.modo === 'foto') handleUbicacionFoto(pickerUbicacion.fotoId, u);
             else setUbicacionActual(u);
             setPickerUbicacion(null);
+            // Viene de "Tomar foto" / "Galería": con el punto ya marcado se abre la cámara o la galería
+            if (pickerUbicacion.modo === 'antes') pickerUbicacion.inputRef.current?.click();
           }}
+          onSinPunto={pickerUbicacion.modo === 'antes' ? () => {
+            const ref = pickerUbicacion.inputRef;
+            setPickerUbicacion(null);
+            ref.current?.click();
+          } : null}
         />
       )}
 

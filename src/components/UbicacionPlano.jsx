@@ -40,7 +40,7 @@ function nuevaEtiqueta(puntosNivel, espacio) {
 // Selector a pantalla completa. En celular vertical la planta (más ancha que alta) se gira 90°
 // para aprovechar toda la pantalla; el botón de girar lo cambia. Los puntos ya registrados en el
 // nivel se muestran numerados y se pueden reutilizar.
-export default function UbicacionPlanoPicker({ frenteId, valor = null, puntos = [], titulo = 'Ubicación de la foto', onGuardar, onCerrar }) {
+export default function UbicacionPlanoPicker({ frenteId, valor = null, puntos = [], titulo = 'Ubicación de la foto', onGuardar, onCerrar, onSinPunto = null }) {
   const project = useProject();
   const { planos, error } = usePlanos();
   const nivel = nivelDeFrente(project, frenteId) || valor?.nivel || '';
@@ -180,6 +180,9 @@ export default function UbicacionPlanoPicker({ frenteId, valor = null, puntos = 
         <div className="flex gap-2">
           {valor && (
             <button type="button" onClick={() => onGuardar(null)} className="h-11 px-4 rounded-xl bg-white/15 text-sm font-bold">Quitar</button>
+          )}
+          {onSinPunto && (
+            <button type="button" onClick={onSinPunto} className="h-11 px-4 rounded-xl bg-white/15 text-sm font-bold">Sin punto</button>
           )}
           <button type="button" onClick={guardar} disabled={!sel} className="flex-1 h-11 rounded-xl bg-white text-slate-900 text-sm font-bold disabled:opacity-40">
             {sel && !sel.punto ? 'Guardar punto nuevo' : 'Usar este punto'}
