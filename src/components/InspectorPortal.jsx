@@ -107,9 +107,9 @@ const getSupabaseConfig = () => {
 // Nombre legible para compartir: 2026-12-07_1505_Piso-1_Fachada-Norte-P1-F002.jpg
 function nombreArchivoFoto(p, frente) {
   const limpio = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const hora = (p.sello?.lineas?.[0] || '').match(/(\d{2}):(\d{2})(?::\d{2})?\s*$/);
+  const hora = (p.sello?.lineas?.[0] || '').match(/(\d{2}):(\d{2})(?::(\d{2}))?\s*$/);
   const punto = p.ubicacion ? limpio(`${p.ubicacion.etiqueta || p.ubicacion.espacio || ''}${p.ubicacion.ficha ? ` ${p.ubicacion.ficha}` : ''}`) : '';
-  return [p.date || 'foto', hora ? `${hora[1]}${hora[2]}` : '', limpio(frente?.alias || frente?.eje), punto].filter(Boolean).join('_').slice(0, 120) + '.jpg';
+  return [p.date || 'foto', hora ? `${hora[1]}${hora[2]}${hora[3] || ''}` : '', limpio(frente?.alias || frente?.eje), punto].filter(Boolean).join('_').slice(0, 120) + '.jpg';
 }
 
 export default function InspectorPortal({
@@ -751,19 +751,28 @@ export default function InspectorPortal({
   const prepararPaquete = async () => {
     const lista = visiblePhotos.filter(p => p.url);
     setPaquete({ clave: clavePaquete, cargando: true });
+    // De a 4 a la vez; se conserva el orden de la lista
+    const blobs = new Array(lista.length).fill(null);
+    let siguiente = 0;
+    await Promise.all(Array.from({ length: Math.min(4, lista.length) }, async () => {
+      while (siguiente < lista.length) {
+        const i = siguiente++;
+        try {
+          const r = await fetch(lista[i].url, { cache: 'no-store' });
+          if (r.ok) blobs[i] = await r.blob();
+        } catch { /* la que falle se omite */ }
+      }
+    }));
     const usados = new Set();
     const archivos = [];
-    for (const p of lista) {
-      try {
-        const r = await fetch(p.url, { cache: 'no-store' });
-        if (!r.ok) continue;
-        const b = await r.blob();
-        let nombre = nombreArchivoFoto(p, activeFrente);
-        for (let i = 2; usados.has(nombre); i++) nombre = nombreArchivoFoto(p, activeFrente).replace(/\.jpg$/, `_${i}.jpg`);
-        usados.add(nombre);
-        archivos.push(new File([b], nombre, { type: b.type || 'image/jpeg' }));
-      } catch { /* la que falle se omite */ }
-    }
+    lista.forEach((p, i) => {
+      const b = blobs[i];
+      if (!b) return;
+      let nombre = nombreArchivoFoto(p, activeFrente);
+      for (let n = 2; usados.has(nombre); n++) nombre = nombreArchivoFoto(p, activeFrente).replace(/\.jpg$/, `_${n}.jpg`);
+      usados.add(nombre);
+      archivos.push(new File([b], nombre, { type: b.type || 'image/jpeg' }));
+    });
     if (archivos.length < lista.length) showToast(`${lista.length - archivos.length} fotos no se pudieron descargar.`, 'error');
     setPaquete(archivos.length ? { clave: clavePaquete, archivos } : null);
   };
