@@ -31,6 +31,8 @@ const SECTIONS = [
       { id: 'project-info', label: 'Ficha del proyecto', icon: 'info' },
       // Solo en proyectos con registro fotográfico (config.fichas.url)
       { id: 'fichas', label: 'Fichas fotográficas', icon: 'photo_library', requires: 'fichas' },
+      // Solo en proyectos con documentos en Trimble Connect (config.trimble)
+      { id: 'trimble', label: 'Documentos Trimble', icon: 'account_tree', requires: 'trimble' },
       { id: 'engineers', label: 'Equipo de ingenieros', icon: 'badge', internal: true },
       { id: 'config', label: 'Configuración', icon: 'settings', internal: true }
     ]
@@ -98,7 +100,7 @@ export default function Sidebar({
 
   const sections = SECTIONS
     .filter(s => !(isContractorMode && s.internal))
-    .map(s => ({ ...s, items: s.items.filter(i => !(isContractorMode && i.internal) && !(i.requires && !(project?.[i.requires]?.url || project?.[i.requires]?.datos))).map(conPlanos) }))
+    .map(s => ({ ...s, items: s.items.filter(i => !(isContractorMode && i.internal) && !(i.requires && !(project?.[i.requires]?.url || project?.[i.requires]?.datos || project?.[i.requires]?.arbol))).map(conPlanos) }))
     .filter(s => s.items.length > 0);
 
   return (
