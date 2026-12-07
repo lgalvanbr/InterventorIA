@@ -18,7 +18,8 @@ import {
   ClipboardList,
   Plus,
   MapPin,
-  Download
+  Download,
+  Share2
 } from 'lucide-react';
 import {
   compressImageToBlob,
@@ -36,6 +37,7 @@ import { storageKey } from '../data/projectSession';
 import { usaPlanos, usePlanos, nivelDeFrente, textoUbicacion, puntosDeFotos, orientacionDe } from '../data/planos';
 import { sellarFoto, fechaHoraSello, LINEA_PUNTO } from '../utils/sellarFoto';
 import { leerMetadatos } from '../utils/metadatosFoto';
+import { useVersionNueva } from '../utils/versionNueva';
 import UbicacionPlanoPicker, { PlanoConPunto } from './UbicacionPlano';
 
 // Novedades frecuentes para la bitácora (un toque)
@@ -101,6 +103,14 @@ const getSupabaseConfig = () => {
   } catch { /* usar valores por defecto */ }
   return SUPABASE_DEFAULT_CONFIG;
 };
+
+// Nombre legible para compartir: 2026-12-07_1505_Piso-1_Fachada-Norte-P1-F002.jpg
+function nombreArchivoFoto(p, frente) {
+  const limpio = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const hora = (p.sello?.lineas?.[0] || '').match(/(\d{2}):(\d{2})(?::\d{2})?\s*$/);
+  const punto = p.ubicacion ? limpio(`${p.ubicacion.etiqueta || p.ubicacion.espacio || ''}${p.ubicacion.ficha ? ` ${p.ubicacion.ficha}` : ''}`) : '';
+  return [p.date || 'foto', hora ? `${hora[1]}${hora[2]}` : '', limpio(frente?.alias || frente?.eje), punto].filter(Boolean).join('_').slice(0, 120) + '.jpg';
+}
 
 export default function InspectorPortal({
   weeklyReports = [],
@@ -733,6 +743,33 @@ export default function InspectorPortal({
   const weekFotos = fotos.filter(p => p.semana == null || Number(p.semana) === weekNumber);
   const dayPhotos = weekFotos.filter(f => f.date === activeDateStr);
   const visiblePhotos = showWeekPhotos ? weekFotos : dayPhotos;
+  // Compartir o guardar las fotos que se ven (ya selladas, desde la nube): primero se descargan
+  // ("Preparar") y luego se comparten con un toque, porque el celular solo abre el menú de compartir
+  // justo después de tocar un botón
+  const clavePaquete = visiblePhotos.map(p => p.url).join('|');
+  const [paquete, setPaquete] = useState(null); // { clave, cargando } | { clave, archivos }
+  const prepararPaquete = async () => {
+    const lista = visiblePhotos.filter(p => p.url);
+    setPaquete({ clave: clavePaquete, cargando: true });
+    const usados = new Set();
+    const archivos = [];
+    for (const p of lista) {
+      try {
+        const r = await fetch(p.url, { cache: 'no-store' });
+        if (!r.ok) continue;
+        const b = await r.blob();
+        let nombre = nombreArchivoFoto(p, activeFrente);
+        for (let i = 2; usados.has(nombre); i++) nombre = nombreArchivoFoto(p, activeFrente).replace(/\.jpg$/, `_${i}.jpg`);
+        usados.add(nombre);
+        archivos.push(new File([b], nombre, { type: b.type || 'image/jpeg' }));
+      } catch { /* la que falle se omite */ }
+    }
+    if (archivos.length < lista.length) showToast(`${lista.length - archivos.length} fotos no se pudieron descargar.`, 'error');
+    setPaquete(archivos.length ? { clave: clavePaquete, archivos } : null);
+  };
+  const paqueteListo = paquete && paquete.clave === clavePaquete && paquete.archivos;
+  const preparando = paquete && paquete.clave === clavePaquete && paquete.cargando;
+  const versionNueva = useVersionNueva();
   const visibleUploads = uploads.filter(u =>
     String(u.reportId) === String(currentReport?.id_informe) &&
     u.frenteId === selectedFrenteId &&
@@ -800,6 +837,16 @@ export default function InspectorPortal({
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col pb-28 text-slate-900">
+
+      {versionNueva && activeUploads === 0 && (
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="w-full min-h-[44px] bg-amber-400 text-slate-900 text-sm font-bold px-4 flex items-center justify-center gap-2"
+        >
+          <RefreshCw size={16} aria-hidden="true" /> Hay una versión nueva de la app · tocar para actualizar
+        </button>
+      )}
 
       {/* ENCABEZADO: semana + estado de guardado */}
       <header className="sticky top-0 z-30 bg-primary text-white shadow-md">
@@ -1013,6 +1060,28 @@ export default function InspectorPortal({
             >
               <Download size={18} aria-hidden="true" /> Guardar {porGuardar.length} {porGuardar.length === 1 ? 'foto' : 'fotos'} en el teléfono
             </button>
+          )}
+
+          {visiblePhotos.length > 0 && (
+            paqueteListo ? (
+              <button
+                type="button"
+                onClick={() => guardarEnTelefono(paquete.archivos)}
+                className="min-h-[48px] rounded-xl bg-emerald-600 text-white font-bold flex items-center justify-center gap-2"
+              >
+                <Share2 size={18} aria-hidden="true" /> Compartir o guardar {paquete.archivos.length} {paquete.archivos.length === 1 ? 'foto' : 'fotos'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={prepararPaquete}
+                disabled={!!preparando}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {preparando ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Share2 size={16} aria-hidden="true" />}
+                {preparando ? 'Preparando fotos…' : `Preparar ${visiblePhotos.length} ${visiblePhotos.length === 1 ? 'foto' : 'fotos'} ${showWeekPhotos ? 'de la semana' : 'del día'} para compartir`}
+              </button>
+            )
           )}
 
           {visiblePhotos.length === 0 && visibleUploads.length === 0 ? (

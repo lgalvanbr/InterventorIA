@@ -85,10 +85,12 @@ function recorteEdificio(plano, pad = 2) {
  *   orientacion: { norteGrados, calles: { arriba, derecha, abajo, izquierda } } para la mini-planta
  *   lineas: textos del sello, de arriba abajo; plano: nivel de planos.json; ubicacion: { x, y }
  *   cubrir: líneas del sello anterior, al volver a sellar una foto ya sellada: se pone un fondo
- *   oscuro detrás del texto nuevo que tapa el anterior
+ *   oscuro detrás del texto nuevo que tapa el anterior, y la planta anterior se tapa
+ *   taparPlano: tapa la planta anterior antes de dibujar la nueva (también con cubrir)
+ *   soloPlano: no dibuja el texto (para actualizar solo la planta de una foto ya sellada)
  * @returns {Promise<Blob>} foto con el sello
  */
-export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = null, calidad = 0.82, cubrir = null, orientacion = null } = {}) {
+export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = null, calidad = 0.82, cubrir = null, orientacion = null, taparPlano = false, soloPlano = false } = {}) {
   const foto = await createImageBitmap(blob);
   const W = foto.width, H = foto.height;
   const canvas = document.createElement('canvas');
@@ -114,6 +116,15 @@ export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = 
       const escala = Math.min(lado / sw, lado / sh);
       const pw = Math.round(sw * escala), ph = Math.round(sh * escala);
       const bx = m, by = H - m - ph;
+      // Al volver a sellar: velo blanco sobre la planta anterior (ocupaba como mucho este cuadro)
+      if (cubrir || taparPlano) {
+        const L = Math.round(Math.min(W, H) * 0.38) + Math.ceil(3 * u);
+        const ancho = Math.max(L, pw), alto = Math.max(L, ph);
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,255,255,0.86)';
+        ctx.fillRect(m - Math.ceil(2 * u), H - m - alto, ancho + Math.ceil(2 * u), alto + Math.ceil(2 * u));
+        ctx.restore();
+      }
       ctx.save();
       ctx.globalAlpha = 0.38;
       ctx.fillStyle = '#ffffff';
@@ -212,7 +223,7 @@ export async function sellarFoto(blob, { lineas = [], plano = null, ubicacion = 
   }
 
   // ---- Texto (abajo a la derecha, alineado a la derecha, sin recuadro) ----
-  const textos = lineas.filter(Boolean);
+  const textos = soloPlano ? [] : lineas.filter(Boolean);
   if (textos.length) {
     await cargarFuentes(u);
     const tam = Math.round(40 * u), alto = Math.round(48 * u);
