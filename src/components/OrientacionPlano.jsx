@@ -22,12 +22,12 @@ export function Brujula({ grados = 0, size = 44, className = '' }) {
 }
 
 // Nombre de una calle sobre la planta (posición del centro en % y ángulo del texto)
-export function Calle({ texto, left, top, angulo = 0 }) {
+export function Calle({ texto, left, top, angulo = 0, className = '' }) {
   if (!texto) return null;
   return (
     <span
       aria-hidden="true"
-      className="absolute whitespace-nowrap pointer-events-none rounded bg-white/85 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-slate-700 shadow-sm"
+      className={`absolute whitespace-nowrap ${className} pointer-events-none rounded bg-white/85 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-slate-700 shadow-sm`}
       style={{ left, top, transform: `translate(-50%, -50%) rotate(${angulo}deg)` }}
     >
       {texto}

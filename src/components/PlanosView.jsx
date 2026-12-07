@@ -178,10 +178,10 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
                     const cx = `${(b.x0 + b.x1) / 2}%`, cy = `${(b.y0 + b.y1) / 2}%`;
                     return (
                       <>
-                        <Calle texto={orientacion.calles.arriba} left={cx} top={`calc(${b.y0}% - 14px)`} />
-                        <Calle texto={orientacion.calles.abajo} left={cx} top={`calc(${b.y1}% + 14px)`} />
-                        <Calle texto={orientacion.calles.izquierda} left={`calc(${b.x0}% - 14px)`} top={cy} angulo={-90} />
-                        <Calle texto={orientacion.calles.derecha} left={`calc(${b.x1}% + 14px)`} top={cy} angulo={90} />
+                        <Calle className="z-[5]" texto={orientacion.calles.arriba} left={cx} top={`calc(${b.y0}% - 14px)`} />
+                        <Calle className="z-[5]" texto={orientacion.calles.abajo} left={cx} top={`calc(${b.y1}% + 14px)`} />
+                        <Calle className="z-[5]" texto={orientacion.calles.izquierda} left={`calc(${b.x0}% - 14px)`} top={cy} angulo={-90} />
+                        <Calle className="z-[5]" texto={orientacion.calles.derecha} left={`calc(${b.x1}% + 14px)`} top={cy} angulo={90} />
                       </>
                     );
                   })()}
@@ -215,7 +215,7 @@ export default function PlanosView({ frentes = [], activeFrenteId = null, onFren
                       onClick={() => abrirPunto(pt)}
                       aria-label={`Punto ${textoUbicacion(pt.u)}: ${pt.fotos.length} ${pt.fotos.length === 1 ? 'foto' : 'fotos'}, la última del ${pt.fotos[pt.fotos.length - 1].date || 'sin fecha'}`}
                       title={`${textoUbicacion(pt.u)} · ${pt.fotos.length} fotos`}
-                      className="absolute -translate-x-1/2 -translate-y-full h-9 w-9 grid place-items-end justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600"
+                      className="absolute z-[6] -translate-x-1/2 -translate-y-full h-9 w-9 grid place-items-end justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600"
                       style={{ left: `${pt.u.x}%`, top: `${pt.u.y}%` }}
                     >
                       <MapPin className="h-7 w-7 text-red-600 fill-white drop-shadow" strokeWidth={2.5} aria-hidden="true" />
