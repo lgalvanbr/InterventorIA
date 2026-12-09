@@ -8,9 +8,9 @@
 export const DEFAULT_PLAZO_DIAS_HABILES = 5;
 
 // Campos que vienen de la fuente (se actualizan en cada sincronización)
-const SOURCE_FIELDS = ['radicado', 'radicados', 'tipo', 'canal', 'fecha', 'hora', 'remitente', 'destinatario', 'parte', 'asunto', 'resumen', 'cuerpo', 'enlace', 'adjuntos', 'hilo', 'enRespuestaA', 'respuestaFuente'];
+const SOURCE_FIELDS = ['radicado', 'radicados', 'tipo', 'canal', 'fecha', 'hora', 'remitente', 'destinatario', 'copia', 'adjuntosNombres', 'parte', 'asunto', 'resumen', 'cuerpo', 'enlace', 'adjuntos', 'hilo', 'enRespuestaA', 'respuestaFuente'];
 // Campos que se gestionan en InterventorIA (una vez editados, la fuente no los cambia)
-export const APP_FIELDS = ['estado', 'requiereRespuesta', 'fechaLimite', 'respuesta', 'frentes', 'notas', 'parte', 'componente'];
+export const APP_FIELDS = ['estado', 'requiereRespuesta', 'fechaLimite', 'respuesta', 'frentes', 'notas', 'parte', 'componente', 'responsable'];
 
 const clean = (v) => (v == null ? '' : String(v).trim());
 // Solo enlaces web (evita javascript: u otros esquemas en datos que vienen de correos)
@@ -143,6 +143,9 @@ export function normalizeItem(raw, { origen = 'app', hints, reglas = null } = {}
     fecha: toIsoDate(raw.fecha),
     remitente: clean(raw.remitente),
     destinatario: clean(raw.destinatario),
+    copia: clean(raw.copia).slice(0, 1000),
+    // Nombres de los adjuntos del correo (separados por " | ")
+    adjuntosNombres: clean(raw.adjuntosNombres).slice(0, 1000),
     parte,
     asunto,
     resumen: clean(raw.resumen).slice(0, 2000) || cuerpo.replace(/\s+/g, ' ').slice(0, 280),
@@ -163,6 +166,8 @@ export function normalizeItem(raw, { origen = 'app', hints, reglas = null } = {}
     respuesta: raw.respuesta && typeof raw.respuesta === 'object' ? raw.respuesta : null,
     frentes: Array.isArray(raw.frentes) ? raw.frentes.map(String) : clean(raw.frentes).split(/[\s,;]+/).filter(Boolean),
     notas: clean(raw.notas),
+    // A quién se le asigna el trámite en el equipo (se edita en la app)
+    responsable: clean(raw.responsable).slice(0, 120),
     origen,
     editadoEnApp: Array.isArray(raw.editadoEnApp) ? raw.editadoEnApp : []
   };
@@ -300,6 +305,9 @@ export const HEADER_SYNONYMS = {
   fecha: ['fecha', 'fecha recibido', 'fecha de recibo', 'fecha radicado', 'date', 'fecha correo'],
   remitente: ['remitente', 'de', 'from', 'enviado por', 'origen', 'entidad / remitente', 'entidad genera email', 'entidad/remitente'],
   destinatario: ['destinatario', 'para', 'to', 'dirigido a'],
+  copia: ['copia', 'cc', 'con copia'],
+  adjuntosNombres: ['nombres de adjuntos', 'nombres adjuntos'],
+  responsable: ['responsable', 'asignado a', 'encargado'],
   parte: ['parte', 'entidad/contratista', 'tipo remitente', 'actor'],
   asunto: ['asunto', 'subject', 'referencia', 'tema'],
   resumen: ['resumen', 'descripcion', 'descripción', 'snippet'],

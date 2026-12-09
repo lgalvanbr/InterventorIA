@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, X, Upload, Link2, ExternalLink, Loader2, AlertCircle, Plus, Copy, Check, FileSpreadsheet } from 'lucide-react';
+import { Search, X, Upload, Link2, ExternalLink, Loader2, AlertCircle, Plus, Copy, Check, FileSpreadsheet, Share2, UserRound, Paperclip } from 'lucide-react';
 import appsScriptTemplate from '../../scripts/apps-script/InterventorIA.gs?raw';
 import { useProject } from '../context/ProjectContext';
 import { apiPath, CURRENT_PROJECT_ID } from '../data/projectSession';
@@ -12,7 +12,8 @@ import {
   classifyComponente,
   autoRespuestaLabel,
   reglasComponente,
-  nombresComponentes
+  nombresComponentes,
+  displayName
 } from '../data/correspondencia';
 
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -75,6 +76,7 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
   const [parte, setParte] = useState('todas');
   const [componente, setComponente] = useState('todos');
   const [busqueda, setBusqueda] = useState('');
+  const [responsable, setResponsable] = useState('todos'); // 'todos' | 'sin' | nombre
   const [selectedId, setSelectedId] = useState(null);
   const [modal, setModal] = useState(null); // 'importar' | 'conectar' | 'nuevo' | 'informe'
   const hoy = todayLocalIso();
@@ -119,9 +121,16 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
       f.match(i) &&
       (parte === 'todas' || i.parte === parte) &&
       (componente === 'todos' || (i.componente || '').startsWith(componente)) &&
-      (!term || [i.asunto, i.remitente, i.destinatario, i.radicado, i.resumen].some(v => (v || '').toLowerCase().includes(term)))
+      (responsable === 'todos' || (responsable === 'sin' ? !i.responsable : i.responsable === responsable)) &&
+      (!term || [i.asunto, i.remitente, i.destinatario, i.radicado, i.resumen, i.responsable].some(v => (v || '').toLowerCase().includes(term)))
     );
-  }, [items, filtro, parte, componente, busqueda]);
+  }, [items, filtro, parte, componente, responsable, busqueda]);
+
+  // Responsables: los del proyecto y los ya asignados
+  const responsables = useMemo(() => [...new Set([
+    ...(project?.correspondencia?.responsables || []).map(r => (typeof r === 'string' ? r : r?.nombre)).filter(Boolean),
+    ...items.map(i => i.responsable).filter(Boolean)
+  ])].sort((a, b) => a.localeCompare(b, 'es')), [project, items]);
 
   const allFrentes = useMemo(() => projects.flatMap(p => p.frentes || []), [projects]);
   const frenteLabel = (id) => {
@@ -154,7 +163,7 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
           </p>
           {doc?.sincronizacion && (
             <p className="text-xs text-slate-400 mt-1">
-              Última sincronización {timeAgo(doc.sincronizacion.fecha)} desde {doc.sincronizacion.fuente === 'apps-script' ? 'la hoja de Google' : doc.sincronizacion.fuente} ({doc.sincronizacion.recibidos} registros).
+              Última sincronización {timeAgo(doc.sincronizacion.fecha)} desde {doc.sincronizacion.fuente === 'apps-script' ? 'Gmail' : doc.sincronizacion.fuente} ({doc.sincronizacion.recibidos} registros).
             </p>
           )}
         </div>
@@ -212,6 +221,11 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
               <option value="todos">Todos los componentes</option>
               {COMPONENTES.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
+            <select value={responsable} onChange={(e) => setResponsable(e.target.value)} className="rounded-lg border-slate-300 text-sm" aria-label="Responsable">
+              <option value="todos">Todos los responsables</option>
+              <option value="sin">Sin responsable</option>
+              {responsables.map(r => <option key={r} value={r}>{r}</option>)}
+            </select>
             <select value={parte} onChange={(e) => setParte(e.target.value)} className="rounded-lg border-slate-300 text-sm" aria-label="Parte">
               <option value="todas">Contratista y entidad</option>
               <option value="contratista">Contratista</option>
@@ -253,6 +267,7 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
                     </span>
                   </span>
                   <span className="shrink-0 flex items-center gap-3 text-xs text-slate-500">
+                    {i.responsable && <span className="inline-flex items-center gap-1 rounded bg-primary/10 text-primary font-semibold px-1.5 py-0.5"><UserRound size={12} aria-hidden="true" />{i.responsable}</span>}
                     {i.componente && <span className="rounded bg-slate-100 px-1.5 py-0.5 hidden md:inline">{i.componente}</span>}
                     <span className="rounded bg-slate-100 px-1.5 py-0.5">{PARTES[i.parte]}</span>
                     <span className="w-14 text-right">{shortDate(i.fecha)}</span>
@@ -268,6 +283,7 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
         <DetailPanel
           item={selected}
           frentes={allFrentes}
+          responsables={responsables}
           readOnly={isContractorMode}
           onClose={() => setSelectedId(null)}
           onSave={async (changes) => {
@@ -325,7 +341,7 @@ function PanelHeader({ title, subtitle, onClose }) {
 
 const fieldCls = 'w-full rounded-lg border-slate-300 text-sm';
 
-function DetailPanel({ item, frentes, readOnly, onClose, onSave }) {
+function DetailPanel({ item, frentes, responsables = [], readOnly, onClose, onSave }) {
   const project = useProject();
   const reglas = reglasComponente(project);
   const COMPONENTES = nombresComponentes(project);
@@ -336,6 +352,7 @@ function DetailPanel({ item, frentes, readOnly, onClose, onSave }) {
     fechaLimite: item.fechaLimite || '',
     frentes: item.frentes || [],
     notas: item.notas || '',
+    responsable: item.responsable || '',
     respuestaFecha: item.respuesta?.fecha || '',
     respuestaRadicado: item.respuesta?.radicado || ''
   });
@@ -357,6 +374,7 @@ function DetailPanel({ item, frentes, readOnly, onClose, onSave }) {
         fechaLimite: form.fechaLimite,
         frentes: form.frentes,
         notas: form.notas,
+        responsable: form.responsable.trim(),
         respuesta,
         // Sin respuesta registrada se deja en automático ('') para no anular la respuesta detectada en el hilo
         estado: respuesta?.fecha ? 'respondido' : (form.requiereRespuesta ? (item.estado === 'pendiente' ? 'pendiente' : '') : 'informativo'),
@@ -377,11 +395,15 @@ function DetailPanel({ item, frentes, readOnly, onClose, onSave }) {
         <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5">
           <dt className="text-slate-500">De</dt><dd className="break-words">{item.remitente || '—'}</dd>
           <dt className="text-slate-500">Para</dt><dd className="break-words">{item.destinatario || '—'}</dd>
+          {item.copia && (<><dt className="text-slate-500">Con copia</dt><dd className="break-words">{item.copia}</dd></>)}
+          {item.adjuntosNombres && (<><dt className="text-slate-500">Adjuntos</dt><dd className="break-words flex gap-1"><Paperclip size={14} className="mt-0.5 shrink-0 text-slate-400" aria-hidden="true" />{item.adjuntosNombres}</dd></>)}
           <dt className="text-slate-500">Plazo</dt><dd>{item.plazo ? `${shortDate(item.plazo)} (${plazoText(item) || SITUACION[item.situacion].label})` : '—'}</dd>
           <dt className="text-slate-500">Origen</dt><dd>{item.origen === 'apps-script' ? 'Gmail (Apps Script)' : item.origen === 'excel' ? 'Importación de Excel' : 'Registrado en la app'}</dd>
           {item.radicados?.length > 0 && (<><dt className="text-slate-500">Radicados</dt><dd className="break-words">{item.radicados.join(', ')}</dd></>)}
           <dt className="text-slate-500">Respuesta</dt><dd>{item.respuestaFuente || '—'}</dd>
         </dl>
+        <AsignarYEnviar item={item} form={form} set={set} responsables={responsables} readOnly={readOnly} onGuardar={() => submit()} />
+
         {(item.cuerpo || item.resumen) && (
           <details className="rounded-lg bg-slate-50 p-3 text-slate-700" open={!item.cuerpo || item.cuerpo.length < 600}>
             <summary className="cursor-pointer font-semibold text-slate-600">Contenido del correo</summary>
@@ -472,6 +494,80 @@ function DetailPanel({ item, frentes, readOnly, onClose, onSave }) {
         </div>
       )}
     </Overlay>
+  );
+}
+
+// Mensaje para el grupo (WhatsApp): de qué se trata, a quién va dirigido y quién está a cargo
+const ddmm = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
+const nombresDe = (lista = '') => String(lista).split(',').map(displayName).filter(Boolean).join(', ');
+function mensajeGrupo(item, { responsable, componente, fechaLimite, requiereRespuesta } = {}, proyecto = '') {
+  const resumen = String(item.cuerpo || item.resumen || '')
+    .split('\n').filter(l => !/^\s*>/.test(l)).join(' ') // sin el texto citado de correos anteriores
+    .replace(/\s+/g, ' ').trim();
+  const corto = resumen.slice(0, 450);
+  const vence = item.tipo === 'recibido' && requiereRespuesta && (fechaLimite || item.plazo);
+  return [
+    `*Correspondencia${proyecto ? ` · ${proyecto}` : ''}*`,
+    `${item.tipo === 'enviado' ? 'Enviado' : 'Recibido'} el ${ddmm(item.fecha)}${item.hora ? ` a las ${item.hora}` : ''}`,
+    `*Asunto:* ${item.asunto || '(sin asunto)'}`,
+    item.radicado && `*Radicado:* ${item.radicado}`,
+    `*De:* ${nombresDe(item.remitente) || '—'}`,
+    `*Dirigido a:* ${nombresDe(item.destinatario) || '—'}`,
+    item.copia && `*Con copia:* ${nombresDe(item.copia)}`,
+    componente && `*Componente:* ${componente}`,
+    `*Responsable:* ${responsable?.trim() || 'por asignar'}`,
+    vence && `*Responder a más tardar:* ${ddmm(vence)}`,
+    item.adjuntosNombres && `*Adjuntos:* ${item.adjuntosNombres}`,
+    corto && `\n${corto}${resumen.length > corto.length ? '…' : ''}`
+  ].filter(Boolean).join('\n');
+}
+
+// Responsable del correo y mensaje listo para el grupo, con vista previa
+function AsignarYEnviar({ item, form, set, responsables, readOnly, onGuardar }) {
+  const project = useProject();
+  const [copiado, setCopiado] = useState(false);
+  const texto = mensajeGrupo(item, form, project?.marca?.nombreCorto || project?.nombre || '');
+  const guardarSiCambio = () => { if (!readOnly && form.responsable.trim() !== (item.responsable || '')) onGuardar(); };
+  const compartir = async () => {
+    guardarSiCambio();
+    if (navigator.share) {
+      try { await navigator.share({ text: texto }); } catch { /* cancelado */ }
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank', 'noopener,noreferrer');
+    }
+  };
+  const copiar = async () => {
+    guardarSiCambio();
+    try { await navigator.clipboard.writeText(texto); } catch { window.prompt('Copia el mensaje:', texto); }
+    setCopiado(true);
+    setTimeout(() => setCopiado(false), 2000);
+  };
+  return (
+    <section className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex flex-col gap-2" aria-label="Responsable y mensaje para el grupo">
+      <label className="flex flex-col gap-1"><span className="font-semibold text-slate-700">Responsable</span>
+        <input
+          list="responsables-correo"
+          value={form.responsable}
+          onChange={(e) => set('responsable', e.target.value)}
+          disabled={readOnly}
+          maxLength={120}
+          placeholder="¿Quién se encarga? Ej.: Ing. estructural"
+          className={`${fieldCls} min-h-[44px]`}
+        />
+        <datalist id="responsables-correo">{responsables.map(r => <option key={r} value={r} />)}</datalist>
+      </label>
+      <p className="font-semibold text-slate-700 mt-1">Vista previa del mensaje para el grupo</p>
+      <pre className="whitespace-pre-wrap break-words rounded-lg bg-white border border-slate-200 p-3 text-[13px] leading-snug text-slate-800 font-sans max-h-56 overflow-y-auto">{texto}</pre>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={compartir} className="inline-flex items-center gap-1.5 min-h-[44px] rounded-lg bg-emerald-700 text-white px-4 text-sm font-semibold">
+          <Share2 size={16} aria-hidden="true" /> Enviar al grupo
+        </button>
+        <button type="button" onClick={copiar} className="inline-flex items-center gap-1.5 min-h-[44px] rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700">
+          {copiado ? <Check size={16} className="text-emerald-600" aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />} {copiado ? 'Copiado' : 'Copiar mensaje'}
+        </button>
+      </div>
+      {!readOnly && <p className="text-xs text-slate-500">Al enviar o copiar, el responsable queda guardado en el correo.</p>}
+    </section>
   );
 }
 
@@ -573,6 +669,11 @@ const isPrivateHost = (host) =>
 const gsString = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
 // Código de Apps Script con la dirección y los ajustes de Gmail del proyecto
+const cadaMinutos = (corr = {}) => {
+  const n = Number(corr.sincronizarCadaMinutos);
+  return [5, 10, 15, 30].includes(n) ? n : 0;
+};
+
 function appsScriptFor(endpoint, corr = {}) {
   let script = appsScriptTemplate.replace('__URL_INGESTA__', endpoint);
   if (corr.dominioPropio !== undefined) {
@@ -583,6 +684,13 @@ function appsScriptFor(endpoint, corr = {}) {
   }
   if (corr.filtroGmail) {
     script = script.replace("var IA_FILTRO = '';", `var IA_FILTRO = '${gsString(corr.filtroGmail)}';`);
+  }
+  // Sincronización frecuente (Apps Script acepta 5, 10, 15 o 30 minutos): basta con mirar el último día
+  const cada = cadaMinutos(corr);
+  if (cada) {
+    script = script.replace('var IA_CADA_MINUTOS = 0; ', `var IA_CADA_MINUTOS = ${cada};`);
+    script = script.replace('var IA_DIAS_SINCRONIZACION = 2;     // ventana de cada sincronización (cubre de sobra 12 horas)',
+      'var IA_DIAS_SINCRONIZACION = 1;     // ventana de cada sincronización (cubre de sobra el intervalo)');
   }
   return script;
 }
@@ -617,7 +725,7 @@ function ConnectModal({ onClose, projectName, correspondencia = {} }) {
           )}
           <li>Ejecuta <code>cargarHistoricoInterventorIA</code> y acepta los permisos. Si el registro dice “Faltan correos”, ejecútala de nuevo.</li>
           <li>En <strong>Configuración del proyecto</strong> (engranaje) verifica que la zona horaria sea <code>America/Bogota</code>.</li>
-          <li>Ejecuta <code>programarSincronizacion</code>: los correos se actualizan solos todos los días a las 6:00 a. m. y 6:00 p. m. Para actualizar a mano, ejecuta <code>sincronizarInterventorIA</code>.</li>
+          <li>Ejecuta <code>programarSincronizacion</code>: los correos se actualizan solos {cadaMinutos(correspondencia) ? <>cada <strong>{cadaMinutos(correspondencia)} minutos</strong></> : 'todos los días a las 6:00 a. m. y 6:00 p. m.'}. Para actualizar a mano, ejecuta <code>sincronizarInterventorIA</code>.</li>
         </ol>
         {correspondencia.filtroGmail && (
           <p role="note" className="rounded-lg border border-slate-200 bg-slate-50 p-3">
