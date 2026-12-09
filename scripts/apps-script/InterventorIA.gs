@@ -5,8 +5,9 @@
 //
 // Uso:
 //   1. cargarHistoricoInterventorIA()  -> una vez, carga los correos desde FECHA_HISTORICO.
-//   2. programarSincronizacion()       -> una vez, deja la sincronización diaria a las 6:00 a. m.
-//                                         y 6:00 p. m. (zona horaria del proyecto: America/Bogota).
+//   2. programarSincronizacion()       -> una vez, deja la sincronización automática: cada
+//                                         IA_CADA_MINUTOS minutos o, si es 0, todos los días a las
+//                                         6:00 a. m. y 6:00 p. m. (zona horaria: America/Bogota).
 //   sincronizarInterventorIA()         -> cuando quieras actualizar a mano.
 // Reenviar correos ya cargados no los duplica ni cambia lo que se haya editado en la app.
 
@@ -15,6 +16,7 @@ var IA_CLAVE = '';                  // solo si se configuró INTEGRACION_TOKEN e
 var IA_DOMINIO_PROPIO = 'incolta';  // correos de este dominio cuentan como ENVIADOS
 var IA_DIAS_SINCRONIZACION = 2;     // ventana de cada sincronización (cubre de sobra 12 horas)
 var IA_HORAS_DIARIAS = [6, 18];     // 6:00 a. m. y 6:00 p. m.
+var IA_CADA_MINUTOS = 0;            // 0 = dos veces al día; o 5, 10, 15 o 30 minutos
 var IA_FECHA_HISTORICO = '2026/01/01';
 // Solo los correos de este proyecto (búsqueda de Gmail); vacío = todo el buzón
 var IA_FILTRO = '';
@@ -70,9 +72,9 @@ function cargarHistoricoInterventorIA() {
 }
 
 /**
- * Programa la sincronización todos los días a las 6:00 a. m. y 6:00 p. m.
- * Borra programaciones anteriores de esta función, así se puede ejecutar varias veces.
- * Google la ejecuta dentro de la hora indicada (por ejemplo, entre 6:00 y 6:59).
+ * Programa la sincronización: cada IA_CADA_MINUTOS minutos o, si es 0, todos los días a las
+ * 6:00 a. m. y 6:00 p. m. Borra programaciones anteriores de esta función, así se puede
+ * ejecutar varias veces. Google la ejecuta dentro de la hora indicada (p. ej. entre 6:00 y 6:59).
  */
 function programarSincronizacion() {
   if (Session.getScriptTimeZone() !== 'America/Bogota') {
@@ -82,6 +84,11 @@ function programarSincronizacion() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'sincronizarInterventorIA') ScriptApp.deleteTrigger(t);
   });
+  if (IA_CADA_MINUTOS) {
+    ScriptApp.newTrigger('sincronizarInterventorIA').timeBased().everyMinutes(IA_CADA_MINUTOS).create();
+    Logger.log('Sincronización programada cada ' + IA_CADA_MINUTOS + ' minutos.');
+    return;
+  }
   IA_HORAS_DIARIAS.forEach(function (hora) {
     ScriptApp.newTrigger('sincronizarInterventorIA').timeBased().everyDays(1).atHour(hora).nearMinute(0).create();
   });
@@ -111,6 +118,8 @@ function enviarHilos_(threads) {
         hora: Utilities.formatDate(fecha, zona, 'HH:mm'),
         remitente: de.replace(/"/g, '').trim(),
         destinatario: (message.getTo() || '').replace(/"/g, '').trim(),
+        copia: (message.getCc() || '').replace(/"/g, '').trim(),
+        adjuntosNombres: message.getAttachments({ includeInlineImages: false }).map(function (a) { return a.getName(); }).join(' | '),
         asunto: asunto,
         cuerpo: (message.getPlainBody() || '').substring(0, 5000),
         enlace: 'https://mail.google.com/mail/u/0/#all/' + thread.getId()

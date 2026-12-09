@@ -76,6 +76,11 @@ export const PEDROA_CONFIG = {
     // Usaquén, así que se envía todo su buzón (sin filtro). Si algún día comparte buzón con otro
     // proyecto, aquí va una búsqueda de Gmail, p. ej. '{"Pedro A. López" EPAL minagricultura.gov.co}'.
     filtroGmail: '',
+    // El buzón se revisa cada 30 minutos (Apps Script acepta 5, 10, 15 o 30)
+    sincronizarCadaMinutos: 30,
+    // Equipo al que se asigna cada correo (sugerencias del campo Responsable); también se
+    // sugieren los nombres ya usados. Ej.: { nombre: 'Ing. Ana Pérez', componentes: ['Estructural y geotecnia'] }
+    responsables: [],
     // Histórico desde el inicio del contrato de consultoría
     fechaHistorico: '2026/09/14',
     // Dominio de la interventoría (sus correos cuentan como enviados); vacío = solo la cuenta propia
