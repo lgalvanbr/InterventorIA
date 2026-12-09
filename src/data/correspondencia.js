@@ -85,6 +85,19 @@ export function reglasComponente(config) {
   return Array.isArray(lista) && lista.length ? lista.map(c => [c.nombre, c.palabras || []]) : null;
 }
 
+// Color de una especialidad (config.correspondencia.componentes[].color); null si el proyecto no
+// tiene colores (Usaquén conserva las etiquetas grises). Acepta también "Estructural y geotecnia / ..."
+export function colorComponente(config, nombre) {
+  const lista = config?.correspondencia?.componentes;
+  if (!Array.isArray(lista) || !nombre) return null;
+  const n = String(nombre).normalize('NFC').toLowerCase();
+  const c = lista.find(x => x.color && (n === x.nombre.toLowerCase() || n.startsWith(`${x.nombre.toLowerCase()} `)));
+  return c ? c.color : (lista.some(x => x.color) ? '#475569' : null);
+}
+
+// Estilo de etiqueta con el color de la especialidad (texto del color sobre su tono claro)
+export const estiloColor = (hex) => (hex ? { color: hex, backgroundColor: `${hex}14`, borderColor: `${hex}40` } : undefined);
+
 // Nombres para filtros y selectores
 export function nombresComponentes(config) {
   const reglas = reglasComponente(config);

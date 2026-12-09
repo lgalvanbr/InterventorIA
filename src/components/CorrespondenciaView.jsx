@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Search, X, Upload, Link2, ExternalLink, Loader2, AlertCircle, Plus, Copy, Check, FileSpreadsheet, Share2, UserRound, Paperclip } from 'lucide-react';
 import appsScriptTemplate from '../../scripts/apps-script/InterventorIA.gs?raw';
 import { useProject } from '../context/ProjectContext';
+import { mensajeGrupo, contextoNombres } from '../data/mensajeCorreo';
 import { apiPath, CURRENT_PROJECT_ID } from '../data/projectSession';
 import { todayLocalIso } from '../utils/dates';
 import {
@@ -13,7 +14,8 @@ import {
   autoRespuestaLabel,
   reglasComponente,
   nombresComponentes,
-  displayName
+  colorComponente,
+  estiloColor
 } from '../data/correspondencia';
 
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -268,7 +270,9 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
                   </span>
                   <span className="shrink-0 flex items-center gap-3 text-xs text-slate-500">
                     {i.responsable && <span className="inline-flex items-center gap-1 rounded bg-primary/10 text-primary font-semibold px-1.5 py-0.5"><UserRound size={12} aria-hidden="true" />{i.responsable}</span>}
-                    {i.componente && <span className="rounded bg-slate-100 px-1.5 py-0.5 hidden md:inline">{i.componente}</span>}
+                    {i.componente && (colorComponente(project, i.componente)
+                      ? <span className="rounded border font-semibold px-1.5 py-0.5" style={estiloColor(colorComponente(project, i.componente))}>{i.componente}</span>
+                      : <span className="rounded bg-slate-100 px-1.5 py-0.5 hidden md:inline">{i.componente}</span>)}
                     <span className="rounded bg-slate-100 px-1.5 py-0.5">{PARTES[i.parte]}</span>
                     <span className="w-14 text-right">{shortDate(i.fecha)}</span>
                   </span>
@@ -436,7 +440,9 @@ function DetailPanel({ item, frentes, responsables = [], readOnly, onClose, onSa
               <label className="flex flex-col gap-1"><span className="text-slate-600">Fecha límite</span>
                 <input type="date" value={form.fechaLimite || item.plazo || ''} onChange={(e) => set('fechaLimite', e.target.value)} className={fieldCls} />
               </label>
-              <label className="flex flex-col gap-1 col-span-2"><span className="text-slate-600">Componente</span>
+              <label className="flex flex-col gap-1 col-span-2"><span className="text-slate-600 inline-flex items-center gap-1.5">
+                {colorComponente(project, form.componente) && <span className="h-2.5 w-2.5 rounded-full" style={{ background: colorComponente(project, form.componente) }} aria-hidden="true" />}
+                Componente</span>
                 <select value={form.componente} onChange={(e) => set('componente', e.target.value)} className={fieldCls}>
                   {[...new Set([form.componente, ...COMPONENTES, ...(reglas ? [] : COMPONENTES.map(c => `${c} / Tránsito`))])].map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
@@ -497,36 +503,11 @@ function DetailPanel({ item, frentes, responsables = [], readOnly, onClose, onSa
   );
 }
 
-// Mensaje para el grupo (WhatsApp): de qué se trata, a quién va dirigido y quién está a cargo
-const ddmm = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
-const nombresDe = (lista = '') => String(lista).split(',').map(displayName).filter(Boolean).join(', ');
-function mensajeGrupo(item, { responsable, componente, fechaLimite, requiereRespuesta } = {}, proyecto = '') {
-  const resumen = String(item.cuerpo || item.resumen || '')
-    .split('\n').filter(l => !/^\s*>/.test(l)).join(' ') // sin el texto citado de correos anteriores
-    .replace(/\s+/g, ' ').trim();
-  const corto = resumen.slice(0, 450);
-  const vence = item.tipo === 'recibido' && requiereRespuesta && (fechaLimite || item.plazo);
-  return [
-    `*Correspondencia${proyecto ? ` · ${proyecto}` : ''}*`,
-    `${item.tipo === 'enviado' ? 'Enviado' : 'Recibido'} el ${ddmm(item.fecha)}${item.hora ? ` a las ${item.hora}` : ''}`,
-    `*Asunto:* ${item.asunto || '(sin asunto)'}`,
-    item.radicado && `*Radicado:* ${item.radicado}`,
-    `*De:* ${nombresDe(item.remitente) || '—'}`,
-    `*Dirigido a:* ${nombresDe(item.destinatario) || '—'}`,
-    item.copia && `*Con copia:* ${nombresDe(item.copia)}`,
-    componente && `*Componente:* ${componente}`,
-    `*Responsable:* ${responsable?.trim() || 'por asignar'}`,
-    vence && `*Responder a más tardar:* ${ddmm(vence)}`,
-    item.adjuntosNombres && `*Adjuntos:* ${item.adjuntosNombres}`,
-    corto && `\n${corto}${resumen.length > corto.length ? '…' : ''}`
-  ].filter(Boolean).join('\n');
-}
-
 // Responsable del correo y mensaje listo para el grupo, con vista previa
 function AsignarYEnviar({ item, form, set, responsables, readOnly, onGuardar }) {
   const project = useProject();
   const [copiado, setCopiado] = useState(false);
-  const texto = mensajeGrupo(item, form, project?.marca?.nombreCorto || project?.nombre || '');
+  const texto = mensajeGrupo(item, form, contextoNombres(project));
   const guardarSiCambio = () => { if (!readOnly && form.responsable.trim() !== (item.responsable || '')) onGuardar(); };
   const compartir = async () => {
     guardarSiCambio();
