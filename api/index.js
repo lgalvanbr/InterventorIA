@@ -11,7 +11,7 @@ import { createProjectsStore, summarizeProject, validateProjectConfig } from './
 import { draftProjectFromDocuments, isAssistantConfigured } from './_projectAssistant.js';
 import { summarizeWeekActivities } from './_actividadesAI.js';
 import { createCorrespondenciaStore } from './_correspondenciaStore.js';
-import { normalizeItem, mapRecordKeys, reglasComponente } from '../src/data/correspondencia.js';
+import { normalizeItem, mapRecordKeys, reglasComponente, esRuido } from '../src/data/correspondencia.js';
 
 // Supabase (una fila por semana) en producción; archivo local si no hay credenciales
 const reportsStore = createReportsStore({ supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY });
@@ -678,7 +678,9 @@ export default async function handler(req, res) {
     const reglas = reglasComponente(config);
     const items = raw
       .map(i => (fromSource ? normalizeItem(mapRecordKeys(i), { origen, hints, reglas }) : (i.id ? i : normalizeItem(i, { origen, hints, reglas }))))
-      .filter(i => i.id && (i.fecha || i.asunto));
+      .filter(i => i.id && (i.fecha || i.asunto))
+      // Correos automáticos del proyecto (notificaciones, códigos, invitaciones): no se guardan
+      .filter(i => !(fromSource && esRuido(i, corr)));
 
     try {
       const result = await store.upsert(items, {

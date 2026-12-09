@@ -37,11 +37,14 @@ export function toIsoDate(value) {
 }
 
 // Clasifica la parte a partir del remitente/destinatario si la fuente no la trae
+// Texto comparable: tildes compuestas (Gmail puede entregar "ó" como "o" + tilde aparte) y minúsculas
+const nfc = (v) => clean(v).normalize('NFC').toLowerCase();
+
 export function guessParte(text, hints = {}) {
-  const t = clean(text).toLowerCase();
+  const t = nfc(text);
   if (!t) return 'otro';
-  if ((hints.entidad || []).some(h => h && t.includes(h.toLowerCase()))) return 'entidad';
-  if ((hints.contratista || []).some(h => h && t.includes(h.toLowerCase()))) return 'contratista';
+  if ((hints.entidad || []).some(h => h && t.includes(nfc(h)))) return 'entidad';
+  if ((hints.contratista || []).some(h => h && t.includes(nfc(h)))) return 'contratista';
   if (/\.gov\.co\b/.test(t)) return 'entidad'; // entidades públicas colombianas
   return 'otro';
 }
@@ -90,10 +93,27 @@ export function nombresComponentes(config) {
 
 // Componente: Técnico por defecto; con las reglas por defecto, "/ Tránsito" si trata de PMT o movilidad
 export function classifyComponente(asunto = '', cuerpo = '', reglas = null) {
-  const text = ` ${`${asunto} ${cuerpo}`.toLowerCase()} `;
+  const text = ` ${`${asunto} ${cuerpo}`.normalize('NFC').toLowerCase()} `;
   if (reglas) return (reglas.find(([, words]) => has(text, words)) || ['Técnico'])[0];
   const base = (COMPONENT_RULES.find(([, words]) => has(text, words)) || ['Técnico'])[0];
   return has(text, TRANSITO_WORDS) ? `${base} / Tránsito` : base;
+}
+
+// Correos automáticos que no son correspondencia (config.correspondencia.excluir: { remitentes, asuntos }):
+// no se guardan al sincronizar y se ocultan si ya estaban
+export function esRuido(item, corr = {}) {
+  const ex = corr?.excluir;
+  if (!ex) return false;
+  const de = nfc(item.remitente), asunto = nfc(item.asunto);
+  return (ex.remitentes || []).some(r => r && de.includes(nfc(r))) ||
+    (ex.asuntos || []).some(a => a && asunto.includes(nfc(a)));
+}
+
+// Avisos que no piden respuesta (config.correspondencia.informativos: { asuntos }), p. ej. constancias
+// de radicación: quedan como informativos salvo que en la app se marque que requieren respuesta
+export function esInformativo(item, corr = {}) {
+  const asunto = nfc(item.asunto);
+  return (corr?.informativos?.asuntos || []).some(a => a && asunto.includes(nfc(a)));
 }
 
 // Radicados citados en el asunto: INC-…, CON-COP-…, consecutivos numéricos de 13 a 18 dígitos (SDM, IDU)
@@ -254,13 +274,14 @@ export function businessDaysBetween(fromIso, toIso) {
  *  - informativo: no requiere respuesta (o es enviado)
  *  - vencido / por-vencer / pendiente según el plazo
  */
-export function withComputedStatus(rawItems, { hoy, plazoDias = DEFAULT_PLAZO_DIAS_HABILES, hints, inicioSeguimiento = '', reglas = null } = {}) {
+export function withComputedStatus(rawItems, { hoy, plazoDias = DEFAULT_PLAZO_DIAS_HABILES, hints, inicioSeguimiento = '', reglas = null, corr = null } = {}) {
   // Componente y parte se recalculan con las reglas vigentes, salvo lo corregido a mano en la app
-  const items = rawItems.map(item => {
+  const items = rawItems.filter(item => !esRuido(item, corr)).map(item => {
     const edited = item.editadoEnApp || [];
     const contraparte = item.tipo === 'recibido' ? item.remitente : item.destinatario;
     return {
       ...item,
+      requiereRespuesta: !edited.includes('requiereRespuesta') && esInformativo(item, corr) ? false : item.requiereRespuesta,
       componente: edited.includes('componente') ? item.componente : classifyComponente(item.asunto, item.cuerpo, reglas),
       parte: edited.includes('parte') || !hints ? item.parte : guessParte(contraparte, hints)
     };

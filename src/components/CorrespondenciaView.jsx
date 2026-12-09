@@ -102,7 +102,7 @@ export default function CorrespondenciaView({ projects = [], isContractorMode })
   }), [project]);
 
   const items = useMemo(
-    () => withComputedStatus(doc?.items || [], { hoy, plazoDias, hints, reglas, inicioSeguimiento: project?.correspondencia?.inicioSeguimiento || '' })
+    () => withComputedStatus(doc?.items || [], { hoy, plazoDias, hints, reglas, corr: project?.correspondencia, inicioSeguimiento: project?.correspondencia?.inicioSeguimiento || '' })
       .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
     [doc, hoy, plazoDias, hints, reglas, project]
   );
