@@ -3,6 +3,7 @@ import {
   Check, ChevronRight, Copy, ExternalLink, FileText, Folder, FolderOpen, Link2Off, Pencil, Plus, Search, Trash2, X
 } from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
+import { colorComponente } from '../data/correspondencia';
 import {
   useArbolTrimble, aplanar, conteo, buscar, enlaceValido, esDeTrimble, nuevoId, mapearNodo, quitarNodo, agregarNodo
 } from '../data/trimble';
@@ -137,7 +138,9 @@ export default function TrimbleView({ isContractorMode = false }) {
 
   const totales = aplanar(raices);
   const conEnlace = totales.filter(x => x.nodo.url).length;
-  const fila = { editando, abiertos, alternar, copiar, copiado, setForm, borrar };
+  // Color de cada especialidad (el de la correspondencia del proyecto)
+  const colorDe = (nombre) => colorComponente(project, nombre);
+  const fila = { editando, abiertos, alternar, copiar, copiado, setForm, borrar, colorDe };
 
   return (
     <div className="flex-1 p-3 md:p-6 flex flex-col gap-4 max-w-[1200px] mx-auto w-full">
@@ -213,9 +216,12 @@ export default function TrimbleView({ isContractorMode = false }) {
           {raices.map(n => {
             const k = conteo(n);
             const activa = especialidad === n.id;
+            const color = colorDe(n.nombre);
             return (
               <button key={n.id} type="button" aria-pressed={activa} onClick={() => elegir(activa ? null : n.id)}
+                style={activa && color ? { backgroundColor: color, borderColor: color } : undefined}
                 className={`${chip} ${activa ? 'bg-primary text-white border-primary' : 'bg-white text-slate-700 border-slate-300 hover:border-primary'}`}>
+                {color && !activa && <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: color }} aria-hidden="true" />}
                 {n.nombre}
                 <span className={`text-xs tabular-nums ${activa ? 'text-white/85' : 'text-slate-500'}`}>{k.conEnlace}/{k.total}</span>
               </button>
@@ -230,7 +236,7 @@ export default function TrimbleView({ isContractorMode = false }) {
             <ul className="divide-y divide-slate-100">
               {resultados.map(({ nodo, ruta }) => (
                 <li key={nodo.id}>
-                  <Fila nodo={nodo} nivel={0} ruta={ruta} plano {...fila} />
+                  <Fila nodo={nodo} nivel={0} ruta={ruta} plano color={fila.colorDe(ruta[0] || nodo.nombre)} {...fila} />
                 </li>
               ))}
             </ul>
@@ -239,7 +245,7 @@ export default function TrimbleView({ isContractorMode = false }) {
           )
         ) : (
           <ul role="tree" aria-label="Documentos por especialidad" className="py-1">
-            {visibles.map(n => <Rama key={n.id} nodo={n} nivel={0} {...fila} />)}
+            {visibles.map(n => <Rama key={n.id} nodo={n} nivel={0} color={fila.colorDe(n.nombre)} {...fila} />)}
             {editando && !especialidad && (
               <li className="px-2 py-1">
                 <button type="button" onClick={() => setForm({ padreId: null, nuevo: true, nodo: { tipo: 'carpeta', nombre: '', url: '', nota: '' } })}
@@ -268,15 +274,15 @@ export default function TrimbleView({ isContractorMode = false }) {
 }
 
 // Carpeta o documento con sus hijos (árbol accesible)
-function Rama({ nodo, nivel, ...fila }) {
+function Rama({ nodo, nivel, color, ...fila }) {
   const abierta = fila.abiertos.has(nodo.id);
   const hijos = nodo.hijos || [];
   return (
     <li role="treeitem" aria-expanded={nodo.tipo === 'carpeta' ? abierta : undefined} aria-level={nivel + 1}>
-      <Fila nodo={nodo} nivel={nivel} {...fila} />
+      <Fila nodo={nodo} nivel={nivel} color={color} {...fila} />
       {abierta && (
         <ul role="group">
-          {hijos.map(h => <Rama key={h.id} nodo={h} nivel={nivel + 1} {...fila} />)}
+          {hijos.map(h => <Rama key={h.id} nodo={h} nivel={nivel + 1} color={color} {...fila} />)}
           {fila.editando && (
             <li style={{ paddingLeft: sangria(nivel + 1) }} className="pr-2">
               <button type="button" onClick={() => fila.setForm({ padreId: nodo.id, nuevo: true, nodo: { tipo: 'documento', nombre: '', url: '', nota: '' } })}
@@ -296,7 +302,7 @@ function Rama({ nodo, nivel, ...fila }) {
 
 const sangria = (nivel) => `calc(0.5rem + ${Math.min(nivel, 6)} * 1.25rem)`;
 
-function Fila({ nodo, nivel, ruta, plano = false, editando, abiertos, alternar, copiar, copiado, setForm, borrar }) {
+function Fila({ nodo, nivel, ruta, plano = false, color = null, editando, abiertos, alternar, copiar, copiado, setForm, borrar }) {
   const carpeta = nodo.tipo === 'carpeta';
   const abierta = abiertos.has(nodo.id);
   const Icono = carpeta ? (abierta ? FolderOpen : Folder) : FileText;
@@ -316,13 +322,13 @@ function Fila({ nodo, nivel, ruta, plano = false, editando, abiertos, alternar, 
         <button type="button" onClick={() => alternar(nodo.id)} aria-label={`${abierta ? 'Cerrar' : 'Abrir'} ${nodo.nombre}`}
           className="flex-1 min-w-0 flex items-center gap-2 min-h-[44px] text-left rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
           <ChevronRight className={`h-4 w-4 shrink-0 text-slate-500 transition-transform motion-reduce:transition-none ${abierta ? 'rotate-90' : ''}`} aria-hidden="true" />
-          <Icono className={`h-5 w-5 shrink-0 ${raiz ? 'text-primary' : 'text-amber-600'}`} aria-hidden="true" />
+          <Icono className={`h-5 w-5 shrink-0 ${raiz ? 'text-primary' : 'text-amber-600'}`} style={color ? { color } : undefined} aria-hidden="true" />
           {nombre}
         </button>
       ) : (
         <div className="flex-1 min-w-0 flex items-center gap-2 min-h-[44px]">
           {!plano && <span className="w-4 shrink-0" aria-hidden="true" />}
-          <Icono className={`h-5 w-5 shrink-0 ${carpeta ? 'text-amber-600' : 'text-slate-500'}`} aria-hidden="true" />
+          <Icono className={`h-5 w-5 shrink-0 ${carpeta ? 'text-amber-600' : 'text-slate-500'}`} style={color && carpeta ? { color } : undefined} aria-hidden="true" />
           {nombre}
         </div>
       )}

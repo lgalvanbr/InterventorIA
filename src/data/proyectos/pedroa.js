@@ -71,7 +71,7 @@ export const PEDROA_CONFIG = {
     // MADR (contratante), Ministerio de las Culturas e ICANH (aprobaciones de terceros)
     dominiosEntidad: ['minagricultura.gov.co', 'mincultura.gov.co', 'icanh.gov.co'],
     // Consultor: agregar su dominio o correos cuando se confirmen
-    dominiosContratista: [],
+    dominiosContratista: ['eyd.crl.2026@gmail.com', 'conurma.com', 'Conurma Rincón López'],
     // Gmail (Apps Script): este proyecto tiene su propia cuenta de correo, separada de la de
     // Usaquén, así que se envía todo su buzón (sin filtro). Si algún día comparte buzón con otro
     // proyecto, aquí va una búsqueda de Gmail, p. ej. '{"Pedro A. López" EPAL minagricultura.gov.co}'.
@@ -85,16 +85,28 @@ export const PEDROA_CONFIG = {
     fechaHistorico: '2026/09/14',
     // Dominio de la interventoría (sus correos cuentan como enviados); vacío = solo la cuenta propia
     dominioPropio: '',
+    // Cuenta del buzón del proyecto: en los mensajes al grupo aparece como "Interventoría"
+    cuentaPropia: 'incolta.agricultura',
     // Componentes de una consultoría de estudios y diseños patrimoniales (gana la primera regla que
     // coincida; si ninguna, "Técnico")
+    // Notificaciones automáticas que llegan al buzón y no son correspondencia
+    excluir: {
+      remitentes: ['noreply@trimble.com', 'no-reply@emails.trimble.com', 'no-reply@google.com', 'incolta.meet.ia@gmail.com'],
+      asuntos: ['verification code', 'código de verificación', 'invitation:', 'updated invitation', 'invitación:', 'invitación actualizada']
+    },
+    // Constancias de radicación (RPost del Ministerio) y carpetas compartidas: no piden respuesta
+    informativos: { asuntos: ['registrado: respuesta', 'ha compartido la carpeta', 'ha compartido el archivo'] },
+    // Cada especialidad con su color (correspondencia, documentos Trimble)
     componentes: [
-      { nombre: 'Contractual', palabras: ['otrosí', 'otrosi', 'prórroga', 'prorroga', 'póliza', 'poliza', 'pólizas', 'polizas', 'liquidación', 'liquidacion', 'acta de inicio', 'suspensión', 'suspension', 'reprogramación', 'reprogramacion'] },
-      { nombre: 'Financiero', palabras: ['cuenta de cobro', 'factura', 'pago', 'pagos', 'desembolso', 'hito de pago'] },
-      { nombre: 'Patrimonio y trámites', palabras: ['ministerio de las culturas', 'mincultura', 'icanh', 'arqueología', 'arqueologia', 'arqueológica', 'arqueologica', 'curaduría', 'curaduria', 'licencia de construcción', 'licencia de construccion', 'valoración patrimonial', 'valoracion patrimonial', 'bic', 'bienes muebles'] },
-      { nombre: 'Estructural y geotecnia', palabras: ['estructural', 'vulnerabilidad', 'sísmica', 'sismica', 'reforzamiento', 'núcleo', 'núcleos', 'nucleo', 'nucleos', 'ensayo', 'ensayos', 'extracción', 'extracciones', 'extraccion', 'regata', 'regatas', 'geotecnia', 'geotécnico', 'geotecnico', 'sondeo', 'apique', 'apiques', 'plan de exploración', 'plan de exploracion'] },
-      { nombre: 'Arquitectura y BIM', palabras: ['arquitectónico', 'arquitectonico', 'bim', 'levantamiento', 'topográfico', 'topografico', 'nube de puntos', 'programa de necesidades', 'adecuación funcional', 'adecuacion funcional', 'bioclimática', 'bioclimatica', 'paisajístico', 'paisajistico', 'señalética', 'senaletica', 'fichas'] },
-      { nombre: 'Instalaciones', palabras: ['eléctricas', 'electricas', 'hidrosanitarias', 'hidráulicas', 'hidraulicas', 'redes', 'aire acondicionado', 'iluminación', 'iluminacion', 'humedades', 'inundabilidad'] },
-      { nombre: 'SST', palabras: ['sst', 'seguridad social', 'arl', 'seguridad y salud'] }
+      { nombre: 'Contractual', color: '#4338ca', palabras: ['hoja de vida', 'hojas de vida', 'personal mínimo', 'personal minimo', 'equipo de trabajo', 'vinculación', 'vinculacion', 'reemplazo', 'presentación correos', 'presentacion correos', 'presentacion_correos', 'equipo_interventoria', 'otrosí', 'otrosi', 'prórroga', 'prorroga', 'póliza', 'poliza', 'pólizas', 'polizas', 'liquidación', 'liquidacion', 'acta de inicio', 'suspensión', 'suspension', 'reprogramación', 'reprogramacion'] },
+      { nombre: 'Financiero', color: '#047857', palabras: ['cuenta de cobro', 'factura', 'pago', 'pagos', 'desembolso', 'hito de pago'] },
+      { nombre: 'Patrimonio y trámites', color: '#b45309', palabras: ['ministerio de las culturas', 'mincultura', 'icanh', 'arqueología', 'arqueologia', 'arqueológica', 'arqueologica', 'curaduría', 'curaduria', 'licencia de construcción', 'licencia de construccion', 'valoración patrimonial', 'valoracion patrimonial', 'bic', 'bienes muebles'] },
+      { nombre: 'Estructural y geotecnia', color: '#b91c1c', palabras: ['estructural', 'vulnerabilidad', 'sísmica', 'sismica', 'reforzamiento', 'núcleo', 'núcleos', 'nucleo', 'nucleos', 'ensayo', 'ensayos', 'extracción', 'extracciones', 'extraccion', 'regata', 'regatas', 'geotecnia', 'geotécnico', 'geotecnico', 'sondeo', 'apique', 'apiques', 'plan de exploración', 'plan de exploracion'] },
+      { nombre: 'Arquitectura y BIM', color: '#1d4ed8', palabras: ['arquitectónico', 'arquitectonico', 'bim', 'levantamiento', 'topográfico', 'topografico', 'nube de puntos', 'programa de necesidades', 'adecuación funcional', 'adecuacion funcional', 'bioclimática', 'bioclimatica', 'paisajístico', 'paisajistico', 'señalética', 'senaletica', 'fichas'] },
+      { nombre: 'Instalaciones', color: '#0e7490', palabras: ['eléctricas', 'electricas', 'hidrosanitarias', 'hidráulicas', 'hidraulicas', 'redes', 'aire acondicionado', 'iluminación', 'iluminacion', 'humedades', 'inundabilidad'] },
+      { nombre: 'SST', color: '#c2410c', palabras: ['sst', 'seguridad social', 'arl', 'seguridad y salud'] },
+      // Informes, plan de trabajo, cronograma, reuniones y entregas de productos (lo que no es de una especialidad)
+      { nombre: 'Seguimiento y entregables', color: '#6d28d9', palabras: ['informe', 'informes', 'reunión de seguimiento', 'reunion de seguimiento', 'seguimiento', 'pdt', 'plan de trabajo', 'cronograma', 'producto', 'productos', 'entrega', 'entregable', 'recorrido', 'comité', 'comite', 'acta de reunión', 'conclusiones', 'diagnóstico', 'diagnostico', 'estudios preliminares'] }
     ]
   },
   interventoria: {
@@ -152,7 +164,7 @@ export const PEDROA_CONFIG = {
       etiquetaFrentes: 'Edificio',
       sigla: 'PA',
       numero: '',
-      contratista: '', // consultor: por confirmar
+      contratista: 'Consorcio Conurma Rincón López', // consultor (remitente de los informes y productos EPAL)
       prefijo: 'f_pa',
       numeroInicial: 1,
       // Valor de la consultoría según el cronograma general

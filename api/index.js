@@ -11,7 +11,8 @@ import { createProjectsStore, summarizeProject, validateProjectConfig } from './
 import { draftProjectFromDocuments, isAssistantConfigured } from './_projectAssistant.js';
 import { summarizeWeekActivities } from './_actividadesAI.js';
 import { createCorrespondenciaStore } from './_correspondenciaStore.js';
-import { normalizeItem, mapRecordKeys, reglasComponente } from '../src/data/correspondencia.js';
+import { avisarCorreos, avisarFotos, avisosActivos } from './_avisos.js';
+import { normalizeItem, mapRecordKeys, reglasComponente, esRuido } from '../src/data/correspondencia.js';
 
 // Supabase (una fila por semana) en producción; archivo local si no hay credenciales
 const reportsStore = createReportsStore({ supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY });
@@ -678,13 +679,22 @@ export default async function handler(req, res) {
     const reglas = reglasComponente(config);
     const items = raw
       .map(i => (fromSource ? normalizeItem(mapRecordKeys(i), { origen, hints, reglas }) : (i.id ? i : normalizeItem(i, { origen, hints, reglas }))))
-      .filter(i => i.id && (i.fecha || i.asunto));
+      .filter(i => i.id && (i.fecha || i.asunto))
+      // Correos automáticos del proyecto (notificaciones, códigos, invitaciones): no se guardan
+      .filter(i => !(fromSource && esRuido(i, corr)));
 
     try {
+      const inicioUpsert = new Date().toISOString();
       const result = await store.upsert(items, {
         origen: fromSource ? origen : 'app',
         sincronizacion: fromSource ? { fecha: new Date().toISOString(), fuente: origen, recibidos: items.length } : undefined
       });
+      // Aviso por WhatsApp de los correos nuevos (no en la carga del histórico: solo los de los últimos 2 días)
+      if (isIngest && result.added > 0 && avisosActivos(projectId)) {
+        const desde = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+        const nuevos = result.doc.items.filter(i => (i.recibidoEn || '') >= inicioUpsert && (i.fecha || '') >= desde);
+        await avisarCorreos(projectId, config, nuevos).catch(e => console.warn('Avisos:', e.message));
+      }
       res.status(200).json({
         success: true,
         nuevos: result.added,
@@ -781,6 +791,35 @@ export default async function handler(req, res) {
         error: err.message
       });
       return;
+    }
+
+    // Aviso por WhatsApp si se subieron fotos (ids photo_<ms> de los últimos 15 minutos)
+    if (!isLegacy && avisosActivos(projectId)) {
+      try {
+        const ahora = Date.now();
+        const conteos = new Map();
+        for (const change of changes) {
+          for (const f of change.frentes || []) {
+            const nuevas = (f.fotos?.upsert || []).filter(ph => {
+              const ms = Number(String(ph?.id || '').match(/^photo_(\d{12,})/)?.[1]);
+              return ms && ahora - ms < 15 * 60000;
+            }).length;
+            if (!nuevas) continue;
+            const frente = saved.flatMap(r => r.frentes || []).find(x => x.id === f.id);
+            const prev = conteos.get(f.id);
+            conteos.set(f.id, { frenteId: f.id, nombre: frente?.alias || frente?.eje || `Frente ${frente?.frente || f.id}`, fotos: (prev?.fotos || 0) + nuevas });
+          }
+        }
+        if (conteos.size) {
+          const config = await projectsStore.get(projectId);
+          await avisarFotos(projectId, config, [...conteos.values()], {
+            leer: () => getProjectInfoFromSupabase(scopedRow('avisos')),
+            guardar: (obj) => saveProjectInfoToSupabase(obj, scopedRow('avisos'))
+          });
+        }
+      } catch (e) {
+        console.warn('Avisos de fotos:', e.message);
+      }
     }
 
     // Una sola versión (la última) por semana en la respuesta
