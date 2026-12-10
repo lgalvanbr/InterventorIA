@@ -1,13 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { todayLocalIso } from '../utils/dates';
 import LandingHero from './LandingHero';
+import { LazyMount, FrenteFocusView } from './FrenteNavigator';
 import WeekPicker from './WeekPicker';
 import { 
   Search, Calendar, MapPin, 
   ChevronLeft, ChevronRight, X, Eye, Image as ImageIcon, ArrowRight, Layers,
   FileText, Copy, Check, Sparkles, Table,
   SlidersHorizontal, ArrowUpDown, CheckCircle2, AlertTriangle, Zap,
-  Building2, Route, ShieldAlert, Clock3
+  Building2, Route, ShieldAlert, Clock3, Columns2
 } from 'lucide-react';
 import { getDisenoForCiv } from '../data/frentesDisenos';
 import { 
@@ -97,7 +98,15 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
   const project = useProject();
   const conPlanos = usaPlanos(project);
   const [searchTerm, setSearchTerm] = useState('');
-  const [viewMode, setViewMode] = useState('grid'); // 'grid' or 'map'
+  // 'frente' (uno a la vez, por defecto para el contratista), 'grid' (todas las tarjetas) o 'map'
+  const [viewMode, setViewMode] = useState(() => (isContractorMode ? 'frente' : 'grid'));
+  const viewModeTouchedRef = useRef(false);
+  const frenteFocusRef = useRef(null); // vista frente a frente (abre un frente desde el histograma)
+  const changeViewMode = (mode) => { viewModeTouchedRef.current = true; setViewMode(mode); };
+  // El modo contratista se activa al cargar la app: abre la vista frente a frente si nadie eligió otra
+  useEffect(() => {
+    if (isContractorMode && !viewModeTouchedRef.current) setViewMode('frente');
+  }, [isContractorMode]);
   const [contractFilter, setContractFilter] = useState('all'); // 'all' o el prefijo del contrato (f_mv, f_ep, ...)
   const [statusFilter, setStatusFilter] = useState('all'); // 'all', 'al-dia', 'alerta', 'emergencia'
   const [sortBy, setSortBy] = useState('frente_asc'); // 'frente_asc', 'progress_desc', 'progress_asc', 'budget_desc', 'photos_desc'
@@ -627,6 +636,379 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
   // Find active week report for dates display
   const activeReport = (weeklyReports || []).find(r => r.numero_semana === Number(selectedWeek));
 
+  // Vista frente a frente: frentes sin reporte esta semana y apertura desde el histograma
+  const missingUploadIds = new Set(filteredFrentes.filter(f => getFrenteDailyUploadStatus(f).isMissingUpload).map(f => f.id));
+  const openFrente = (frenteId) => {
+    viewModeTouchedRef.current = true;
+    if (viewMode === 'frente') {
+      frenteFocusRef.current?.open(frenteId);
+    } else {
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#frente=${encodeURIComponent(frenteId)}`);
+      setViewMode('frente');
+    }
+  };
+
+  // Tarjeta completa de un frente (se usa en la cuadrícula y en la vista frente a frente)
+  const renderFrenteCard = (frente) => {
+    const design = getDisenoForCiv(frente.civ);
+    const soilImgUrl = design?.perfil_suelo_img_url || frente.perfil_suelo_img_url;
+    const photos = getFrentePhotosForWeek(frente.id, selectedWeek);
+    const allPhotosHistory = getFrentePhotos(frente.id);
+    const { isActive, isMissingUpload, hasUploadToday } = getFrenteDailyUploadStatus(frente);
+    
+    return (
+      <div 
+        key={frente.id} 
+        className={`rounded-xl p-6 shadow-premium flex flex-col justify-between transition-all duration-300 relative overflow-hidden print-card-break ${
+          'bg-white border border-slate-200 hover:border-primary/20'
+        }`}
+      >
+        
+        {/* Sin reporte: etiqueta discreta (antes un banner naranja en cada tarjeta) */}
+        {isMissingUpload && (
+          <div className="mb-3 no-print">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-300 px-2.5 py-1 text-xs font-semibold text-amber-900">
+              <span className="w-2 h-1 rounded-sm bg-[#f2b705]" aria-hidden="true" />
+              Sin reporte esta semana
+            </span>
+          </div>
+        )}
+
+        {/* Frente Header */}
+        <div>
+          <div className="flex justify-between items-start mb-2">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <h3 className="font-headline font-black text-slate-900 text-lg leading-tight uppercase">
+                  {frente.alias ? frente.alias : `FRENTE ${frente.frente}`}{frente.civ ? ` — CIV ${frente.civ}` : ''}
+                </h3>
+                {frente.prioridad === 'Emergencia' && (
+                  <span className="bg-rose-600 text-white text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full shadow-xs flex items-center gap-1">
+                    <ShieldAlert size={11} />
+                    Emergencia (COI 33)
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-550 font-bold leading-normal mt-1">
+                Ubicación: <span className="text-slate-700 font-semibold">{frente.eje}</span>
+                {frente.barrio && (
+                  <span className="ml-2 text-slate-500 font-normal">
+                    • Sector: <strong className="text-slate-700">{frente.barrio}</strong>
+                  </span>
+                )}
+                {frente.tipoIntervencion && (
+                  <span className="ml-2 text-slate-500 font-normal">
+                    • Tipo: <strong className="text-slate-700">{frente.tipoIntervencion}</strong>
+                  </span>
+                )}
+              </p>
+            </div>
+            
+            <div className="flex flex-col items-end gap-1.5">
+              <span className="text-xs font-black uppercase text-slate-400 tracking-wider">
+                {frente.projectName?.toUpperCase() || 'MALLA VIAL'}
+              </span>
+
+              {/* Active Frente Toggle Button (el contratista solo consulta) */}
+              {!isContractorMode && (
+              <button
+                type="button"
+                onClick={() => toggleFrenteActive(frente.id)}
+                className={`no-print px-2.5 py-1 rounded-md text-[9.5px] font-black uppercase border transition-all cursor-pointer flex items-center gap-1 shadow-2xs ${
+                  isActive 
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-250 hover:bg-emerald-100' 
+                    : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                }`}
+                title="Haz clic para definir si este frente está activo o inactivo"
+              >
+                <span className="material-symbols-outlined text-[13px]">{isActive ? 'toggle_on' : 'toggle_off'}</span>
+                {isActive ? 'Frente Activo' : 'Frente Inactivo'}
+              </button>
+              )}
+            </div>
+          </div>
+
+          <hr className="border-slate-100 mb-5" />
+
+          {/* Side-by-Side Cards Grid (mockup style) */}
+          <div className={`grid grid-cols-1 gap-5 mb-5 ${conPlanos ? '' : 'md:grid-cols-2'}`}>
+            {/* Left Card: Ubicación Georreferenciada (planta del nivel en edificios) */}
+            <div className="border border-slate-200 rounded-xl p-4 flex flex-col bg-white">
+              <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 text-center">
+                {conPlanos ? 'PLANTA DEL NIVEL' : 'UBICACIÓN GEORREFERENCIADA'}
+              </h4>
+              
+              {/* Map Container */}
+              <MiniFrenteMap lat={frente.latitude} lng={frente.longitude} frenteId={frente.id} />
+              
+              {/* Coordenadas Footer */}
+              <div className="text-[10px] font-black text-slate-700 text-center mt-3 uppercase tracking-wider font-mono">
+                {conPlanos ? frente.description : `COORDENADAS: ${parseFloat(frente.latitude || 0).toFixed(5)}, ${parseFloat(frente.longitude || 0).toFixed(5)}`}
+              </div>
+            </div>
+
+            {!conPlanos && (<>
+            {/* Right Card: Perfil de Estructura del Suelo */}
+            <div className="border border-slate-200 rounded-xl p-4 flex flex-col bg-white">
+              <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 text-center">
+                PERFIL DE ESTRUCTURA DEL SUELO
+              </h4>
+              
+              {/* Soil Image / Dynamic Layer Table Container */}
+              {soilImgUrl ? (
+                <div className="w-full h-36 rounded-lg overflow-hidden border border-slate-150 relative bg-slate-50 group flex items-center justify-center">
+                  <img 
+                    src={soilImgUrl} 
+                    alt="Perfil de Estructura del Suelo" 
+                    className="w-full h-full object-contain group-hover:scale-102 transition-transform p-1" 
+                  />
+                  <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-10 no-print">
+                    <button
+                      onClick={() => {
+                        setLightboxPhotos([{ id: 'design_soil', url: soilImgUrl, caption: 'Diseño de Estructura de Suelo Aprobado', semana: 'Diseño', date: 'Plano Contractual' }]);
+                        setLightboxIndex(0);
+                        setSelectedLightboxWeek('all');
+                      }}
+                      className="bg-white/95 text-slate-800 text-[9px] font-black px-2.5 py-1.5 rounded-md shadow-sm border border-slate-200 cursor-pointer hover:bg-white transition-all active:scale-95"
+                    >
+                      Ampliar Plano
+                    </button>
+                  </div>
+                </div>
+              ) : design ? (
+                <div className="w-full h-36 rounded-lg border border-slate-200 overflow-y-auto bg-white scrollbar-thin">
+                  <table className="w-full text-[8px] text-slate-750 border-collapse leading-tight">
+                    <thead>
+                      <tr className="bg-[#00236f] text-white font-bold sticky top-0 z-10">
+                        <th className="py-1 px-1.5 text-left border-r border-[#00236f]/10">Material</th>
+                        <th className="py-1 px-1 text-center border-r border-[#00236f]/10">Espesor (cm)</th>
+                        <th className="py-1 px-1 text-center border-r border-[#00236f]/10">Especif. IDU</th>
+                        <th className="py-1 px-1 text-center">Módulo (psi)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {design.paquete_estructural_capas?.map((layer, idx) => (
+                        <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                          <td className="py-1 px-1.5 font-semibold text-slate-700 truncate max-w-[110px]" title={layer.nombre}>
+                            {layer.nombre}
+                          </td>
+                          <td className="py-1 px-1 text-center">
+                            {layer.espesor_cm > 0 ? (
+                              <span className={`inline-block px-1 py-0.5 rounded text-[7px] font-extrabold min-w-[16px] ${getLayerColor(layer.tipo_material)}`}>
+                                {layer.espesor_cm}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
+                          <td className="py-1 px-1 text-center font-mono font-bold text-slate-450">
+                            {layer.especificacion_idu || '-'}
+                          </td>
+                          <td className="py-1 px-1 text-center font-mono font-semibold text-slate-500">
+                            {layer.modulo_psi ? layer.modulo_psi.toLocaleString() : '-'}
+                          </td>
+                        </tr>
+                      ))}
+                      {design.datos_geotecnicos?.modulo_resiliente_saturado_psi && (
+                        <tr className="bg-amber-50/30 border-b border-slate-150 font-bold">
+                          <td className="py-1 px-1.5 text-slate-800">Subrasante</td>
+                          <td className="py-1 px-1 text-center">
+                            <span className="inline-block px-1 py-0.5 rounded text-[7px] min-w-[16px] bg-amber-700 text-white">
+                              -
+                            </span>
+                          </td>
+                          <td className="py-1 px-1 text-center text-slate-400 font-mono">-</td>
+                          <td className="py-1 px-1 text-center font-mono text-amber-800">
+                            {design.datos_geotecnicos.modulo_resiliente_saturado_psi.toLocaleString()}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="w-full h-36 rounded-lg border border-slate-200 border-dashed bg-slate-50 flex items-center justify-center text-[10px] text-slate-400 italic text-center px-4">
+                  Sin plano de estructura de suelo vinculado.
+                </div>
+              )}
+
+              {/* Footer Text */}
+              <div className="text-[10px] font-black text-slate-700 text-center mt-3 uppercase tracking-wider">
+                ESTRUCTURA DE PAVIMENTO APROBADA
+              </div>
+            </div>
+            </>)}
+          </div>
+
+          {/* Physical Progress indicator */}
+          <div className="space-y-1.5 mb-4">
+            <div className="flex justify-between items-center text-[10.5px] font-extrabold text-slate-755">
+              <span>Progreso Físico Real en Semana {selectedWeek}</span>
+              <span className="text-emerald-700 font-mono-numbers">{frente.progress}%</span>
+            </div>
+            <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden">
+              <div 
+                className="gradient-progress h-full rounded-full transition-all duration-500" 
+                style={{ width: `${frente.progress}%` }}
+              ></div>
+            </div>
+          </div>
+        </div>
+
+        {/* Latest visual photos row (Grouped by Month or Filtered by Week) */}
+        <div className="mt-4 border-t border-slate-100 pt-4">
+          {photoFilterMode === 'month' ? (
+            (() => {
+              const allMonthGroups = getFrentePhotosGroupedByMonth(frente.id);
+              const displayGroups = selectedMonth === 'all' 
+                ? allMonthGroups 
+                : allMonthGroups.filter(g => g.key === selectedMonth);
+              
+              const totalPhotosCount = displayGroups.reduce((acc, g) => acc + g.photos.length, 0);
+
+              if (totalPhotosCount === 0) {
+                return (
+                  <div className="text-[9.5px] text-slate-455 italic bg-slate-50/50 p-2.5 rounded-lg border border-slate-150 border-dashed text-center">
+                    {selectedMonth === 'all' 
+                      ? 'No hay fotos de campo registradas en este frente.' 
+                      : `No hay fotos de campo registradas en ${availableMonths.find(m => m.key === selectedMonth)?.label || 'el mes seleccionado'}.`
+                    }
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-100 pb-1">
+                    <span className="flex items-center gap-1 text-primary">
+                      <Calendar size={12} />
+                      Fotos Agrupadas por Mes ({totalPhotosCount} en total, Orden Cronológico)
+                    </span>
+                    <span className="text-[9px] bg-primary/10 text-primary px-2 py-0.5 rounded font-black">
+                      {selectedMonth === 'all' ? 'Todos los Meses' : availableMonths.find(m => m.key === selectedMonth)?.label}
+                    </span>
+                  </div>
+
+                  {displayGroups.map(group => (
+                    <div key={group.key} className="space-y-1.5 bg-slate-50/40 p-2.5 rounded-lg border border-slate-150/70">
+                      <div className="flex justify-between items-center text-[9.5px] font-black text-slate-700 uppercase tracking-wide">
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-primary inline-block"></span>
+                          {group.label}
+                        </span>
+                        <span className="text-[8.5px] text-slate-400 font-mono bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                          {group.photos.length} {group.photos.length === 1 ? 'foto' : 'fotos'}
+                        </span>
+                      </div>
+
+                      <div className="flex gap-2.5 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-slate-300">
+                        {/* Máximo MONTH_STRIP_LIMIT miniaturas por mes; el resto se ve en el visor */}
+                        {group.photos.length > MONTH_STRIP_LIMIT && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenLightbox(allPhotosHistory, getPhotoIndex(frente.id, group.photos[MONTH_STRIP_LIMIT]))}
+                            className="order-last w-16 h-16 rounded-lg border border-slate-200 bg-slate-100 hover:bg-slate-200 shrink-0 text-[11px] font-black text-slate-600 cursor-pointer"
+                            title="Ver todas las fotos del mes"
+                          >
+                            +{group.photos.length - MONTH_STRIP_LIMIT}
+                          </button>
+                        )}
+                        {group.photos.slice(0, MONTH_STRIP_LIMIT).map((photo) => {
+                          return (
+                            <div 
+                              key={photo.id}
+                              onClick={() => handleOpenLightbox(allPhotosHistory, getPhotoIndex(frente.id, photo))}
+                              className="w-16 h-16 rounded-lg overflow-hidden border border-slate-200 shadow-2xs shrink-0 cursor-pointer hover:border-primary transition-all relative group bg-slate-900"
+                            >
+                              <img src={photo.thumb || photo.url} alt={photo.caption} className="w-full h-full object-cover group-hover:scale-105 transition-transform" loading="lazy" decoding="async" />
+                              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-0.5 text-white no-print">
+                                <Eye size={12} />
+                                <span className="text-[7.5px] font-black uppercase tracking-wider">Ver</span>
+                              </div>
+                              <div className="absolute bottom-0 inset-x-0 bg-slate-900/75 text-[7px] text-white text-center font-bold font-mono py-0.5">
+                                Sem {photo.semana}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()
+          ) : (
+            /* Week view filter */
+            photos.length > 0 ? (
+              <div className="space-y-1.5">
+                <div className="flex justify-between items-center text-[10px] font-bold text-slate-450 uppercase tracking-wider">
+                  <span>Avances Visuales Registrados (Semana {selectedWeek})</span>
+                  <span>({photos.length} fotos)</span>
+                </div>
+                <div className="flex gap-2.5 overflow-x-auto pb-1.5 scrollbar-thin scrollbar-thumb-slate-300">
+                  {photos.map((photo) => (
+                    <div 
+                      key={photo.id}
+                      onClick={() => handleOpenLightbox(allPhotosHistory, getPhotoIndex(frente.id, photo))}
+                      className="w-16 h-16 rounded-lg overflow-hidden border border-slate-200 shadow-2xs shrink-0 cursor-pointer hover:border-primary transition-all relative group bg-slate-900"
+                    >
+                      <img src={photo.thumb || photo.url} alt={photo.caption} className="w-full h-full object-cover group-hover:scale-105 transition-transform" loading="lazy" decoding="async" />
+                      <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-0.5 text-white no-print">
+                        <Eye size={12} />
+                        <span className="text-[7.5px] font-black uppercase tracking-wider">Ver Foto</span>
+                      </div>
+                      <div className="absolute bottom-0 inset-x-0 bg-slate-900/65 text-[7.5px] text-white text-center font-bold font-mono">
+                        Sem {photo.semana}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="text-[9.5px] text-slate-450 italic bg-slate-50/50 p-2.5 rounded-lg border border-slate-150 border-dashed text-center">
+                No hay fotos de campo registradas en la Semana {selectedWeek}.
+              </div>
+            )
+          )}
+        </div>
+
+        {/* Program Link tag and Daily Upload Status at the bottom */}
+        <div className="mt-4 border-t border-slate-100 pt-3 flex justify-between items-center text-[10.5px] no-print flex-wrap gap-2">
+          <button
+            onClick={() => onSelectProject(frente.projectId)}
+            className="text-primary hover:underline font-extrabold flex items-center gap-0.5 border-none bg-transparent cursor-pointer"
+          >
+            <span>Ver Detalles Contractuales ({frente.contractNo})</span>
+            <ArrowRight size={11} />
+          </button>
+
+          <div className="flex items-center gap-2">
+            {isMissingUpload ? (
+              <span className="px-2.5 py-1 rounded-full font-black text-[9px] uppercase border bg-amber-500 text-white border-amber-600 shadow-xs flex items-center gap-1 animate-pulse">
+                <span className="material-symbols-outlined text-[12px]">schedule</span>
+                REPORTE PENDIENTE HOY
+              </span>
+            ) : hasUploadToday ? (
+              <span className="px-2.5 py-1 rounded-full font-black text-[9px] uppercase border bg-emerald-100 text-emerald-800 border-emerald-300 flex items-center gap-1">
+                <span className="material-symbols-outlined text-[12px]">check_circle</span>
+                REPORTE AL DÍA HOY
+              </span>
+            ) : null}
+
+            <span className={`px-2 py-0.5 rounded-full font-black text-[9px] uppercase border ${
+              frente.status === 'critico' ? 'bg-red-50 text-red-700 border-red-100' :
+              frente.status === 'alerta' ? 'bg-amber-50 text-amber-800 border-amber-100' :
+              'bg-slate-100 text-slate-700 border-slate-200'
+            }`}>
+              {frente.status || 'Al día'}
+            </span>
+          </div>
+        </div>
+
+      </div>
+    );
+  };
+
   return (
     <div className="flex-1 px-3 py-4 sm:px-6 sm:py-6 max-w-container-max mx-auto grid-bg min-h-screen pb-16 relative">
       
@@ -637,7 +1019,8 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
         avgProgress={avgProgress}
         isContractorMode={isContractorMode}
         viewMode={viewMode}
-        onViewModeChange={setViewMode}
+        onViewModeChange={changeViewMode}
+        onFrenteClick={openFrente}
         onCopyMonth={() => setShowMonthlyCopyModal(true)}
         weeks={weekOptions}
         selectedWeek={selectedWeek}
@@ -800,7 +1183,18 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
           <div className="flex items-center justify-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 self-center w-full sm:w-auto">
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
+              onClick={() => changeViewMode('frente')}
+              className={`flex-1 sm:flex-initial p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 text-xs font-bold ${
+                viewMode === 'frente' ? 'bg-white text-primary shadow-xs' : 'text-slate-500 hover:text-slate-800'
+              }`}
+              title="Un frente a la vez"
+            >
+              <Columns2 size={14} />
+              <span>Frente a frente</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => changeViewMode('grid')}
               className={`flex-1 sm:flex-initial p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 text-xs font-bold ${
                 viewMode === 'grid' ? 'bg-white text-primary shadow-xs' : 'text-slate-500 hover:text-slate-800'
               }`}
@@ -811,7 +1205,7 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('map')}
+              onClick={() => changeViewMode('map')}
               className={`flex-1 sm:flex-initial p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 text-xs font-bold ${
                 viewMode === 'map' ? 'bg-white text-primary shadow-xs' : 'text-slate-500 hover:text-slate-800'
               }`}
@@ -1054,7 +1448,14 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
       </div>
 
       {/* 3. Main Views Layout */}
-      {viewMode === 'map' ? (
+      {viewMode === 'frente' ? (
+        <FrenteFocusView
+          ref={frenteFocusRef}
+          frentes={filteredFrentes}
+          missingIds={missingUploadIds}
+          renderCard={renderFrenteCard}
+        />
+      ) : viewMode === 'map' ? (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm h-[550px] flex flex-col no-print">
           <MapView 
             frentes={filteredFrentes}
@@ -1063,363 +1464,9 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
-          {filteredFrentes.map((frente) => {
-            const design = getDisenoForCiv(frente.civ);
-            const soilImgUrl = design?.perfil_suelo_img_url || frente.perfil_suelo_img_url;
-            const photos = getFrentePhotosForWeek(frente.id, selectedWeek);
-            const allPhotosHistory = getFrentePhotos(frente.id);
-            const { isActive, isMissingUpload, hasUploadToday } = getFrenteDailyUploadStatus(frente);
-            
-            return (
-              <div 
-                key={frente.id} 
-                className={`rounded-xl p-6 shadow-premium flex flex-col justify-between transition-all duration-300 relative overflow-hidden print-card-break ${
-                  'bg-white border border-slate-200 hover:border-primary/20'
-                }`}
-              >
-                
-                {/* Sin reporte: etiqueta discreta (antes un banner naranja en cada tarjeta) */}
-                {isMissingUpload && (
-                  <div className="mb-3 no-print">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-300 px-2.5 py-1 text-xs font-semibold text-amber-900">
-                      <span className="w-2 h-1 rounded-sm bg-[#f2b705]" aria-hidden="true" />
-                      Sin reporte esta semana
-                    </span>
-                  </div>
-                )}
-
-                {/* Frente Header */}
-                <div>
-                  <div className="flex justify-between items-start mb-2">
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap mb-1">
-                        <h3 className="font-headline font-black text-slate-900 text-lg leading-tight uppercase">
-                          {frente.alias ? frente.alias : `FRENTE ${frente.frente}`}{frente.civ ? ` — CIV ${frente.civ}` : ''}
-                        </h3>
-                        {frente.prioridad === 'Emergencia' && (
-                          <span className="bg-rose-600 text-white text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full shadow-xs flex items-center gap-1">
-                            <ShieldAlert size={11} />
-                            Emergencia (COI 33)
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-550 font-bold leading-normal mt-1">
-                        Ubicación: <span className="text-slate-700 font-semibold">{frente.eje}</span>
-                        {frente.barrio && (
-                          <span className="ml-2 text-slate-500 font-normal">
-                            • Sector: <strong className="text-slate-700">{frente.barrio}</strong>
-                          </span>
-                        )}
-                        {frente.tipoIntervencion && (
-                          <span className="ml-2 text-slate-500 font-normal">
-                            • Tipo: <strong className="text-slate-700">{frente.tipoIntervencion}</strong>
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                    
-                    <div className="flex flex-col items-end gap-1.5">
-                      <span className="text-xs font-black uppercase text-slate-400 tracking-wider">
-                        {frente.projectName?.toUpperCase() || 'MALLA VIAL'}
-                      </span>
-
-                      {/* Active Frente Toggle Button */}
-                      <button
-                        type="button"
-                        onClick={() => toggleFrenteActive(frente.id)}
-                        className={`no-print px-2.5 py-1 rounded-md text-[9.5px] font-black uppercase border transition-all cursor-pointer flex items-center gap-1 shadow-2xs ${
-                          isActive 
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-250 hover:bg-emerald-100' 
-                            : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
-                        }`}
-                        title="Haz clic para definir si este frente está activo o inactivo"
-                      >
-                        <span className="material-symbols-outlined text-[13px]">{isActive ? 'toggle_on' : 'toggle_off'}</span>
-                        {isActive ? 'Frente Activo' : 'Frente Inactivo'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <hr className="border-slate-100 mb-5" />
-
-                  {/* Side-by-Side Cards Grid (mockup style) */}
-                  <div className={`grid grid-cols-1 gap-5 mb-5 ${conPlanos ? '' : 'md:grid-cols-2'}`}>
-                    {/* Left Card: Ubicación Georreferenciada (planta del nivel en edificios) */}
-                    <div className="border border-slate-200 rounded-xl p-4 flex flex-col bg-white">
-                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 text-center">
-                        {conPlanos ? 'PLANTA DEL NIVEL' : 'UBICACIÓN GEORREFERENCIADA'}
-                      </h4>
-                      
-                      {/* Map Container */}
-                      <MiniFrenteMap lat={frente.latitude} lng={frente.longitude} frenteId={frente.id} />
-                      
-                      {/* Coordenadas Footer */}
-                      <div className="text-[10px] font-black text-slate-700 text-center mt-3 uppercase tracking-wider font-mono">
-                        {conPlanos ? frente.description : `COORDENADAS: ${parseFloat(frente.latitude || 0).toFixed(5)}, ${parseFloat(frente.longitude || 0).toFixed(5)}`}
-                      </div>
-                    </div>
-
-                    {!conPlanos && (<>
-                    {/* Right Card: Perfil de Estructura del Suelo */}
-                    <div className="border border-slate-200 rounded-xl p-4 flex flex-col bg-white">
-                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 text-center">
-                        PERFIL DE ESTRUCTURA DEL SUELO
-                      </h4>
-                      
-                      {/* Soil Image / Dynamic Layer Table Container */}
-                      {soilImgUrl ? (
-                        <div className="w-full h-36 rounded-lg overflow-hidden border border-slate-150 relative bg-slate-50 group flex items-center justify-center">
-                          <img 
-                            src={soilImgUrl} 
-                            alt="Perfil de Estructura del Suelo" 
-                            className="w-full h-full object-contain group-hover:scale-102 transition-transform p-1" 
-                          />
-                          <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-10 no-print">
-                            <button
-                              onClick={() => {
-                                setLightboxPhotos([{ id: 'design_soil', url: soilImgUrl, caption: 'Diseño de Estructura de Suelo Aprobado', semana: 'Diseño', date: 'Plano Contractual' }]);
-                                setLightboxIndex(0);
-                                setSelectedLightboxWeek('all');
-                              }}
-                              className="bg-white/95 text-slate-800 text-[9px] font-black px-2.5 py-1.5 rounded-md shadow-sm border border-slate-200 cursor-pointer hover:bg-white transition-all active:scale-95"
-                            >
-                              Ampliar Plano
-                            </button>
-                          </div>
-                        </div>
-                      ) : design ? (
-                        <div className="w-full h-36 rounded-lg border border-slate-200 overflow-y-auto bg-white scrollbar-thin">
-                          <table className="w-full text-[8px] text-slate-750 border-collapse leading-tight">
-                            <thead>
-                              <tr className="bg-[#00236f] text-white font-bold sticky top-0 z-10">
-                                <th className="py-1 px-1.5 text-left border-r border-[#00236f]/10">Material</th>
-                                <th className="py-1 px-1 text-center border-r border-[#00236f]/10">Espesor (cm)</th>
-                                <th className="py-1 px-1 text-center border-r border-[#00236f]/10">Especif. IDU</th>
-                                <th className="py-1 px-1 text-center">Módulo (psi)</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {design.paquete_estructural_capas?.map((layer, idx) => (
-                                <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
-                                  <td className="py-1 px-1.5 font-semibold text-slate-700 truncate max-w-[110px]" title={layer.nombre}>
-                                    {layer.nombre}
-                                  </td>
-                                  <td className="py-1 px-1 text-center">
-                                    {layer.espesor_cm > 0 ? (
-                                      <span className={`inline-block px-1 py-0.5 rounded text-[7px] font-extrabold min-w-[16px] ${getLayerColor(layer.tipo_material)}`}>
-                                        {layer.espesor_cm}
-                                      </span>
-                                    ) : (
-                                      <span className="text-slate-400">-</span>
-                                    )}
-                                  </td>
-                                  <td className="py-1 px-1 text-center font-mono font-bold text-slate-450">
-                                    {layer.especificacion_idu || '-'}
-                                  </td>
-                                  <td className="py-1 px-1 text-center font-mono font-semibold text-slate-500">
-                                    {layer.modulo_psi ? layer.modulo_psi.toLocaleString() : '-'}
-                                  </td>
-                                </tr>
-                              ))}
-                              {design.datos_geotecnicos?.modulo_resiliente_saturado_psi && (
-                                <tr className="bg-amber-50/30 border-b border-slate-150 font-bold">
-                                  <td className="py-1 px-1.5 text-slate-800">Subrasante</td>
-                                  <td className="py-1 px-1 text-center">
-                                    <span className="inline-block px-1 py-0.5 rounded text-[7px] min-w-[16px] bg-amber-700 text-white">
-                                      -
-                                    </span>
-                                  </td>
-                                  <td className="py-1 px-1 text-center text-slate-400 font-mono">-</td>
-                                  <td className="py-1 px-1 text-center font-mono text-amber-800">
-                                    {design.datos_geotecnicos.modulo_resiliente_saturado_psi.toLocaleString()}
-                                  </td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : (
-                        <div className="w-full h-36 rounded-lg border border-slate-200 border-dashed bg-slate-50 flex items-center justify-center text-[10px] text-slate-400 italic text-center px-4">
-                          Sin plano de estructura de suelo vinculado.
-                        </div>
-                      )}
-
-                      {/* Footer Text */}
-                      <div className="text-[10px] font-black text-slate-700 text-center mt-3 uppercase tracking-wider">
-                        ESTRUCTURA DE PAVIMENTO APROBADA
-                      </div>
-                    </div>
-                    </>)}
-                  </div>
-
-                  {/* Physical Progress indicator */}
-                  <div className="space-y-1.5 mb-4">
-                    <div className="flex justify-between items-center text-[10.5px] font-extrabold text-slate-755">
-                      <span>Progreso Físico Real en Semana {selectedWeek}</span>
-                      <span className="text-emerald-700 font-mono-numbers">{frente.progress}%</span>
-                    </div>
-                    <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                      <div 
-                        className="gradient-progress h-full rounded-full transition-all duration-500" 
-                        style={{ width: `${frente.progress}%` }}
-                      ></div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Latest visual photos row (Grouped by Month or Filtered by Week) */}
-                <div className="mt-4 border-t border-slate-100 pt-4">
-                  {photoFilterMode === 'month' ? (
-                    (() => {
-                      const allMonthGroups = getFrentePhotosGroupedByMonth(frente.id);
-                      const displayGroups = selectedMonth === 'all' 
-                        ? allMonthGroups 
-                        : allMonthGroups.filter(g => g.key === selectedMonth);
-                      
-                      const totalPhotosCount = displayGroups.reduce((acc, g) => acc + g.photos.length, 0);
-
-                      if (totalPhotosCount === 0) {
-                        return (
-                          <div className="text-[9.5px] text-slate-455 italic bg-slate-50/50 p-2.5 rounded-lg border border-slate-150 border-dashed text-center">
-                            {selectedMonth === 'all' 
-                              ? 'No hay fotos de campo registradas en este frente.' 
-                              : `No hay fotos de campo registradas en ${availableMonths.find(m => m.key === selectedMonth)?.label || 'el mes seleccionado'}.`
-                            }
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="space-y-3">
-                          <div className="flex justify-between items-center text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-100 pb-1">
-                            <span className="flex items-center gap-1 text-primary">
-                              <Calendar size={12} />
-                              Fotos Agrupadas por Mes ({totalPhotosCount} en total, Orden Cronológico)
-                            </span>
-                            <span className="text-[9px] bg-primary/10 text-primary px-2 py-0.5 rounded font-black">
-                              {selectedMonth === 'all' ? 'Todos los Meses' : availableMonths.find(m => m.key === selectedMonth)?.label}
-                            </span>
-                          </div>
-
-                          {displayGroups.map(group => (
-                            <div key={group.key} className="space-y-1.5 bg-slate-50/40 p-2.5 rounded-lg border border-slate-150/70">
-                              <div className="flex justify-between items-center text-[9.5px] font-black text-slate-700 uppercase tracking-wide">
-                                <span className="flex items-center gap-1">
-                                  <span className="w-2 h-2 rounded-full bg-primary inline-block"></span>
-                                  {group.label}
-                                </span>
-                                <span className="text-[8.5px] text-slate-400 font-mono bg-white px-1.5 py-0.5 rounded border border-slate-200">
-                                  {group.photos.length} {group.photos.length === 1 ? 'foto' : 'fotos'}
-                                </span>
-                              </div>
-
-                              <div className="flex gap-2.5 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-slate-300">
-                                {/* Máximo MONTH_STRIP_LIMIT miniaturas por mes; el resto se ve en el visor */}
-                                {group.photos.length > MONTH_STRIP_LIMIT && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenLightbox(allPhotosHistory, getPhotoIndex(frente.id, group.photos[MONTH_STRIP_LIMIT]))}
-                                    className="order-last w-16 h-16 rounded-lg border border-slate-200 bg-slate-100 hover:bg-slate-200 shrink-0 text-[11px] font-black text-slate-600 cursor-pointer"
-                                    title="Ver todas las fotos del mes"
-                                  >
-                                    +{group.photos.length - MONTH_STRIP_LIMIT}
-                                  </button>
-                                )}
-                                {group.photos.slice(0, MONTH_STRIP_LIMIT).map((photo) => {
-                                  return (
-                                    <div 
-                                      key={photo.id}
-                                      onClick={() => handleOpenLightbox(allPhotosHistory, getPhotoIndex(frente.id, photo))}
-                                      className="w-16 h-16 rounded-lg overflow-hidden border border-slate-200 shadow-2xs shrink-0 cursor-pointer hover:border-primary transition-all relative group bg-slate-900"
-                                    >
-                                      <img src={photo.thumb || photo.url} alt={photo.caption} className="w-full h-full object-cover group-hover:scale-105 transition-transform" loading="lazy" decoding="async" />
-                                      <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-0.5 text-white no-print">
-                                        <Eye size={12} />
-                                        <span className="text-[7.5px] font-black uppercase tracking-wider">Ver</span>
-                                      </div>
-                                      <div className="absolute bottom-0 inset-x-0 bg-slate-900/75 text-[7px] text-white text-center font-bold font-mono py-0.5">
-                                        Sem {photo.semana}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })()
-                  ) : (
-                    /* Week view filter */
-                    photos.length > 0 ? (
-                      <div className="space-y-1.5">
-                        <div className="flex justify-between items-center text-[10px] font-bold text-slate-450 uppercase tracking-wider">
-                          <span>Avances Visuales Registrados (Semana {selectedWeek})</span>
-                          <span>({photos.length} fotos)</span>
-                        </div>
-                        <div className="flex gap-2.5 overflow-x-auto pb-1.5 scrollbar-thin scrollbar-thumb-slate-300">
-                          {photos.map((photo) => (
-                            <div 
-                              key={photo.id}
-                              onClick={() => handleOpenLightbox(allPhotosHistory, getPhotoIndex(frente.id, photo))}
-                              className="w-16 h-16 rounded-lg overflow-hidden border border-slate-200 shadow-2xs shrink-0 cursor-pointer hover:border-primary transition-all relative group bg-slate-900"
-                            >
-                              <img src={photo.thumb || photo.url} alt={photo.caption} className="w-full h-full object-cover group-hover:scale-105 transition-transform" loading="lazy" decoding="async" />
-                              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-0.5 text-white no-print">
-                                <Eye size={12} />
-                                <span className="text-[7.5px] font-black uppercase tracking-wider">Ver Foto</span>
-                              </div>
-                              <div className="absolute bottom-0 inset-x-0 bg-slate-900/65 text-[7.5px] text-white text-center font-bold font-mono">
-                                Sem {photo.semana}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-[9.5px] text-slate-450 italic bg-slate-50/50 p-2.5 rounded-lg border border-slate-150 border-dashed text-center">
-                        No hay fotos de campo registradas en la Semana {selectedWeek}.
-                      </div>
-                    )
-                  )}
-                </div>
-
-                {/* Program Link tag and Daily Upload Status at the bottom */}
-                <div className="mt-4 border-t border-slate-100 pt-3 flex justify-between items-center text-[10.5px] no-print flex-wrap gap-2">
-                  <button
-                    onClick={() => onSelectProject(frente.projectId)}
-                    className="text-primary hover:underline font-extrabold flex items-center gap-0.5 border-none bg-transparent cursor-pointer"
-                  >
-                    <span>Ver Detalles Contractuales ({frente.contractNo})</span>
-                    <ArrowRight size={11} />
-                  </button>
-
-                  <div className="flex items-center gap-2">
-                    {isMissingUpload ? (
-                      <span className="px-2.5 py-1 rounded-full font-black text-[9px] uppercase border bg-amber-500 text-white border-amber-600 shadow-xs flex items-center gap-1 animate-pulse">
-                        <span className="material-symbols-outlined text-[12px]">schedule</span>
-                        REPORTE PENDIENTE HOY
-                      </span>
-                    ) : hasUploadToday ? (
-                      <span className="px-2.5 py-1 rounded-full font-black text-[9px] uppercase border bg-emerald-100 text-emerald-800 border-emerald-300 flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[12px]">check_circle</span>
-                        REPORTE AL DÍA HOY
-                      </span>
-                    ) : null}
-
-                    <span className={`px-2 py-0.5 rounded-full font-black text-[9px] uppercase border ${
-                      frente.status === 'critico' ? 'bg-red-50 text-red-700 border-red-100' :
-                      frente.status === 'alerta' ? 'bg-amber-50 text-amber-800 border-amber-100' :
-                      'bg-slate-100 text-slate-700 border-slate-200'
-                    }`}>
-                      {frente.status || 'Al día'}
-                    </span>
-                  </div>
-                </div>
-
-              </div>
-            );
-          })}
+          {filteredFrentes.map((frente) => (
+            <LazyMount key={frente.id}>{renderFrenteCard(frente)}</LazyMount>
+          ))}
         </div>
       )}
 

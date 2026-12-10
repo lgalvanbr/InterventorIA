@@ -447,6 +447,9 @@ body {
 }
 .landing-bar-fill.is-reported { background: var(--linea); }
 .landing-bar-mark { height: 4px; border-radius: 1px; }
+.landing-bar.is-clickable { cursor: pointer; }
+.landing-bar.is-clickable:hover .landing-bar-track { outline: 2px solid rgba(255,255,255,0.55); outline-offset: 1px; }
+.landing-bar.is-clickable:focus-visible { outline: 2px solid var(--senal); outline-offset: 2px; border-radius: 3px; }
 .landing-bar-mark.is-missing { background: var(--senal); }
 
 .landing-hero-foot {
