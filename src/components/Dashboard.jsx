@@ -121,12 +121,20 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
     hasta: r.fecha_final_corte
   }));
   
+  // Filtro de fotos que viene en un enlace compartido (#frente=...&mes=2026-11 o &semana=48)
+  const [linkFilter] = useState(() => {
+    const params = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+    const semana = Number(params.get('semana')) || 0;
+    const mes = /^\d{4}-\d{2}$/.test(params.get('mes') || '') ? params.get('mes') : '';
+    return { semana, mes };
+  });
+
   // Selected global week state
-  const [selectedWeek, setSelectedWeek] = useState(availableWeeks[0] || 29);
+  const [selectedWeek, setSelectedWeek] = useState(linkFilter.semana || availableWeeks[0] || 29);
 
   // Month Filtering & Grouping State
-  const [photoFilterMode, setPhotoFilterMode] = useState('month'); // 'month' or 'week'
-  const [selectedMonth, setSelectedMonth] = useState('all'); // 'all' or month key like '2026-07'
+  const [photoFilterMode, setPhotoFilterMode] = useState(linkFilter.semana ? 'week' : 'month'); // 'month' or 'week'
+  const [selectedMonth, setSelectedMonth] = useState(linkFilter.mes || 'all'); // 'all' or month key like '2026-07'
   
   // Quick Monthly Copy Modal State on Landing Page
   const [showMonthlyCopyModal, setShowMonthlyCopyModal] = useState(false);
@@ -1454,6 +1462,8 @@ export default function Dashboard({ projects = [], onSelectProject, onAddProject
           frentes={filteredFrentes}
           missingIds={missingUploadIds}
           renderCard={renderFrenteCard}
+          filterHash={photoFilterMode === 'week' ? `semana=${selectedWeek}` : (selectedMonth !== 'all' ? `mes=${selectedMonth}` : '')}
+          filterLabel={photoFilterMode === 'week' ? `semana ${selectedWeek}` : (selectedMonth !== 'all' ? (availableMonths.find(m => m.key === selectedMonth)?.label || selectedMonth) : 'todos los meses')}
         />
       ) : viewMode === 'map' ? (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm h-[550px] flex flex-col no-print">
