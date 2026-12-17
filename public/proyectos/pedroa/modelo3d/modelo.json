@@ -1,0 +1,271 @@
+{
+ "fuente": "EPAL-CRL-M3D-PAT-001.ifc",
+ "unidades": "m",
+ "ejes": "z arriba (IFC); el visor lo pasa a y arriba",
+ "origen": [
+  1000322.9375,
+  1000556.125,
+  2625.881103515625
+ ],
+ "niveles": [
+  {
+   "nombre": "N.A. (SÓTANO ESTRUCTURAL)",
+   "piso": "SOTANO",
+   "cota": 1.87
+  },
+  {
+   "nombre": "N.A. (SÓTANO ARQUITECTÓNICO)",
+   "piso": "SOTANO",
+   "cota": 1.95
+  },
+  {
+   "nombre": "N.A +0.00 (BP)",
+   "piso": "P1",
+   "cota": 5.699
+  },
+  {
+   "nombre": "N.A. (L1 ESTRUCTURAL)",
+   "piso": "P1",
+   "cota": 5.761
+  },
+  {
+   "nombre": "N.A. (L1 ARQUITECTÓNICO)",
+   "piso": "P1",
+   "cota": 5.811
+  },
+  {
+   "nombre": "N.A. (L2 ESTRUCTURAL)",
+   "piso": "P2",
+   "cota": 10.584
+  },
+  {
+   "nombre": "N.A. (L2 ARQUITECTÓNICO)",
+   "piso": "P2",
+   "cota": 10.664
+  },
+  {
+   "nombre": "N.A. (L3 ESTRUCTURAL)",
+   "piso": "P3",
+   "cota": 14.624
+  },
+  {
+   "nombre": "N.A. (L3 ARQUITECTÓNICA)",
+   "piso": "P3",
+   "cota": 14.774
+  },
+  {
+   "nombre": "N.A. (L4 ESTRUCTURAL)",
+   "piso": "P4",
+   "cota": 18.616
+  },
+  {
+   "nombre": "N.CUM. (L4 ARQUITECTÓNICO)",
+   "piso": "P4",
+   "cota": 18.716
+  },
+  {
+   "nombre": "N.A. (L5 ESTRUCTURAL)",
+   "piso": "P5",
+   "cota": 22.819
+  },
+  {
+   "nombre": "N.CUM. (L5 ARQUITECTÓNICO)",
+   "piso": "P5",
+   "cota": 22.919
+  },
+  {
+   "nombre": "N.A. (L6 ESTRUCTURAL)",
+   "piso": "P6",
+   "cota": 27.489
+  },
+  {
+   "nombre": "N.CUM. (L6 ARQUITECTÓNICO)",
+   "piso": "P6",
+   "cota": 27.589
+  }
+ ],
+ "pisos": [
+  {
+   "id": "SOTANO",
+   "nombre": "Sótano",
+   "archivo": "piso_sotano.glb",
+   "zmin": 0.06,
+   "zmax": 17.246,
+   "bbox": [
+    0.938,
+    0.0,
+    72.375,
+    74.062
+   ],
+   "triangulos": 578955,
+   "categorias": [
+    "muros",
+    "losas",
+    "cubierta",
+    "estructura",
+    "vanos",
+    "circulacion",
+    "otros"
+   ]
+  },
+  {
+   "id": "P1",
+   "nombre": "Piso 1",
+   "archivo": "piso_p1.glb",
+   "zmin": 1.121,
+   "zmax": 30.704,
+   "bbox": [
+    0.75,
+    0.0,
+    72.375,
+    73.875
+   ],
+   "triangulos": 1853310,
+   "categorias": [
+    "muros",
+    "losas",
+    "estructura",
+    "vanos",
+    "circulacion",
+    "otros"
+   ]
+  },
+  {
+   "id": "P2",
+   "nombre": "Piso 2",
+   "archivo": "piso_p2.glb",
+   "zmin": 3.354,
+   "zmax": 20.735,
+   "bbox": [
+    0.74,
+    4.868,
+    63.438,
+    83.875
+   ],
+   "triangulos": 5931666,
+   "categorias": [
+    "muros",
+    "losas",
+    "estructura",
+    "vanos",
+    "circulacion",
+    "otros"
+   ]
+  },
+  {
+   "id": "P3",
+   "nombre": "Piso 3",
+   "archivo": "piso_p3.glb",
+   "zmin": 11.897,
+   "zmax": 17.677,
+   "bbox": [
+    1.188,
+    5.312,
+    63.062,
+    69.562
+   ],
+   "triangulos": 1766725,
+   "categorias": [
+    "muros",
+    "losas",
+    "estructura",
+    "vanos",
+    "circulacion",
+    "otros"
+   ]
+  },
+  {
+   "id": "P4",
+   "nombre": "Piso 4",
+   "archivo": "piso_p4.glb",
+   "zmin": 16.464,
+   "zmax": 22.955,
+   "bbox": [
+    0.0,
+    4.124,
+    64.125,
+    70.692
+   ],
+   "triangulos": 688657,
+   "categorias": [
+    "muros",
+    "losas",
+    "estructura",
+    "vanos",
+    "circulacion",
+    "otros"
+   ]
+  },
+  {
+   "id": "P5",
+   "nombre": "Piso 5",
+   "archivo": "piso_p5.glb",
+   "zmin": 20.281,
+   "zmax": 26.655,
+   "bbox": [
+    0.811,
+    4.938,
+    63.316,
+    73.125
+   ],
+   "triangulos": 763398,
+   "categorias": [
+    "muros",
+    "losas",
+    "estructura",
+    "vanos",
+    "circulacion",
+    "otros"
+   ]
+  },
+  {
+   "id": "P6",
+   "nombre": "Piso 6",
+   "archivo": "piso_p6.glb",
+   "zmin": 24.914,
+   "zmax": 31.477,
+   "bbox": [
+    1.188,
+    5.312,
+    62.938,
+    69.625
+   ],
+   "triangulos": 184170,
+   "categorias": [
+    "muros",
+    "losas",
+    "cubierta",
+    "estructura",
+    "vanos",
+    "otros"
+   ]
+  },
+  {
+   "id": "OTROS",
+   "nombre": "Otros",
+   "archivo": "piso_otros.glb",
+   "zmin": 5.894,
+   "zmax": 16.24,
+   "bbox": [
+    1.875,
+    6.125,
+    62.25,
+    68.875
+   ],
+   "triangulos": 438380,
+   "categorias": [
+    "otros"
+   ]
+  }
+ ],
+ "colores": {
+  "muros": "#dbd6cc",
+  "losas": "#b7b7bc",
+  "cubierta": "#9e5b4c",
+  "estructura": "#939ead",
+  "vanos": "#8cb2d1",
+  "circulacion": "#ccbc99",
+  "otros": "#c6c4bc"
+ },
+ "generado": "2026-12-16 18:57"
+}
