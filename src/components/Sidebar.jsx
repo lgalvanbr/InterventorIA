@@ -13,6 +13,8 @@ const SECTIONS = [
     items: [
       { id: 'dashboard', label: 'Tablero de frentes', icon: 'dashboard' },
       { id: 'project-detail', label: 'Mapa y frentes', icon: 'map', labelPlanos: 'Planos y niveles', iconPlanos: 'floor' },
+      // Solo en proyectos con modelo 3D (config.modelo3d)
+      { id: 'modelo3d', label: 'Modelo 3D y afectaciones', icon: 'view_in_ar', requires: 'modelo3d' },
       { id: 'frentes-control', label: 'Control de frentes', icon: 'layers' },
       { id: 'weekly-reports', label: 'Informes semanales', icon: 'date_range' },
       { id: 'correspondencia', label: 'Correspondencia', icon: 'mail', internal: true }
