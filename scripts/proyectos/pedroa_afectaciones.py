@@ -2,10 +2,14 @@
 # Lee los DXF exportados desde Revit (una planta por archivo, en metros y coordenadas compartidas)
 # y escribe public/proyectos/pedroa/modelo3d/afectaciones.json con:
 #   leyenda: [{ codigo, nombre, color, grupo }]
-#   zonas:   [{ piso, codigo, puntos: [[x, y], ...], huecos, area, cota }]  (metros locales del modelo)
+#   zonas:   [{ piso, codigo, puntos: [[x, y], ...], huecos, area, cota, c, capa }]  (metros locales del modelo)
+#            capa 'techo' = planta de cielorraso (lo que se ve al mirar hacia arriba: vigas, entrepisos)
+#   ejes:    { lineas: [[x1, y1, x2, y2]], etiquetas: [{ t, x, y }] }  (grilla estructural)
+#   giro:    grados del eje X del plano en el modelo (para orientar las tramas)
 #
-# Uso: python scripts/proyectos/pedroa_afectaciones.py <carpeta_dxf> [modelo.json] [salida.json]
-#   Los DXF se reconocen por el nombre de la vista: "SÓTANO", "L1"…"L6", "CUBIERTA".
+# Uso: python scripts/proyectos/pedroa_afectaciones.py "<carpeta_plantas>;<carpeta_cielorrasos>" [modelo.json] [salida.json]
+#   Los DXF se reconocen por el nombre de la vista: "SÓTANO", "L1"…"L6", "CUBIERTA"; los de
+#   "Reflected Ceiling Plan" son los cielorrasos y van en la capa 'techo', bajo el piso de arriba.
 #   El código de cada zona sale del nombre de la capa del DWG de calificación ("A3_L_ FISICA SUCIEDAD…").
 #
 # Alineación: el plano de Revit y el IFC (EPAL-CRL-M3D-PAT-001) comparten la grilla en coordenadas locales;
@@ -16,7 +20,7 @@ import ezdxf
 from ezdxf import colors as ezcolors
 from ezdxf.disassemble import recursive_decompose
 
-CARPETA = sys.argv[1]
+CARPETAS = sys.argv[1].split(';')  # varias carpetas separadas por ';' (plantas y cielorrasos)
 BASE = os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'proyectos', 'pedroa', 'modelo3d')
 MODELO = sys.argv[2] if len(sys.argv) > 2 else os.path.join(BASE, 'modelo.json')
 SALIDA = sys.argv[3] if len(sys.argv) > 3 else os.path.join(BASE, 'afectaciones.json')
@@ -51,6 +55,24 @@ def piso_de_archivo(nombre):
         return 'SOTANO'
     m = re.search(r'\(L(\d)\b', n)
     return f'P{m.group(1)}' if m else None
+
+def es_techo(nombre):
+    return 'CEILING' in nombre.upper() or 'CIELO' in nombre.upper()
+
+ORDEN_PISOS = ['SOTANO', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6']
+def cota_techo(piso):
+    # Bajo la losa del piso de arriba (cara inferior aproximada del entrepiso)
+    i = ORDEN_PISOS.index(piso)
+    arriba = ORDEN_PISOS[i + 1] if i + 1 < len(ORDEN_PISOS) else None
+    return (cota_piso[arriba] - 0.35) if arriba in cota_piso else cota_piso.get(piso, 0) + 3.5
+
+def patron(h):
+    # Definición de la trama en metros (familias de líneas: ángulo, base, desplazamiento, trazos)
+    if h.dxf.solid_fill or not h.pattern:
+        return {'solido': True}
+    return {'solido': False, 'familias': [{'a': round(l.angle, 2), 'b': [round(l.base_point[0], 4), round(l.base_point[1], 4)],
+                                            'o': [round(l.offset[0], 4), round(l.offset[1], 4)], 'd': [round(d, 4) for d in l.dash_length_items]}
+                                           for l in h.pattern.lines]}
 
 def color_capa(doc, capa, e):
     if e.dxf.hasattr('true_color'):
@@ -141,25 +163,36 @@ def nombre_bonito(resto):
     return (t[:1].upper() + t[1:]) if t else ''
 
 leyenda, zonas, sin_codigo, hechos, dwgs_leidos = {}, [], {}, set(), set()
-for archivo in sorted(os.listdir(CARPETA), key=lambda a: (len(a), a)):
-    if not archivo.lower().endswith('.dxf'):
-        continue
+ejes = {'lineas': [], 'etiquetas': []}
+archivos = [(c, a) for c in CARPETAS for a in os.listdir(c) if a.lower().endswith('.dxf')]
+for carpeta, archivo in sorted(archivos, key=lambda ca: (es_techo(ca[1]), len(ca[1]), ca[1])):
     piso = piso_de_archivo(archivo)
     if not piso:
         print('Sin piso en el nombre:', archivo)
         continue
-    if piso in hechos:
+    techo = es_techo(archivo)
+    clave = (piso, techo)
+    if clave in hechos:
         print(f'{archivo}: {piso} ya procesado, se omite')
         continue
-    doc = ezdxf.readfile(os.path.join(CARPETA, archivo))
+    doc = ezdxf.readfile(os.path.join(carpeta, archivo))
     # La vista de cubierta muestra el mismo DWG del piso 6: no se duplica un DWG ya leído
     dwgs = {i.dxf.name.split('-')[0] for i in doc.modelspace().query('INSERT') if '_dwg' in i.dxf.name}
-    if dwgs and dwgs <= dwgs_leidos:
+    if dwgs and dwgs <= dwgs_leidos and not techo:
         print(f'{archivo}: {piso} repite {sorted(dwgs)}, se omite')
         continue
     dwgs_leidos |= dwgs
     n0, nh = len(zonas), 0
     for h in recursive_decompose(doc.modelspace()):
+        # Grilla estructural (una sola vez: es la misma en todos los planos)
+        if not ejes['lineas'] or ejes.get('_archivo') == archivo:
+            if h.dxf.layer == 'S-GRID' and h.dxftype() == 'LINE':
+                ejes['_archivo'] = archivo
+                ejes['lineas'].append(a_modelo(h.dxf.start.x, h.dxf.start.y) + a_modelo(h.dxf.end.x, h.dxf.end.y))
+            elif h.dxf.layer == 'S-GRID-IDEN' and h.dxftype() == 'MTEXT':
+                ejes['_archivo'] = archivo
+                x, y = a_modelo(h.dxf.insert.x, h.dxf.insert.y)
+                ejes['etiquetas'].append({'t': h.plain_text().strip(), 'x': x, 'y': y})
         if h.dxftype() != 'HATCH':
             continue
         nh += 1
@@ -171,9 +204,11 @@ for archivo in sorted(os.listdir(CARPETA), key=lambda a: (len(a), a)):
         codigo = f'{m.group(1).upper()}{m.group(2)}' + (f'.{m.group(3)}' if m.group(3) else '')
         if codigo not in leyenda:
             leyenda[codigo] = {'codigo': codigo, 'nombre': nombre_bonito(m.group(4)), 'grupo': GRUPOS.get(m.group(1).upper(), ''),
-                               'color': color_capa(doc, capa, h)}
+                               'color': color_capa(doc, capa, h), 'patron': patron(h)}
+        elif leyenda[codigo]['patron'].get('solido') and not h.dxf.solid_fill and h.pattern:
+            leyenda[codigo]['patron'] = patron(h)
         piso_z = 'P6' if piso == 'CUBIERTA' else piso
-        cota = (pisos['P6']['zmax'] - 0.5) if piso == 'CUBIERTA' else cota_piso.get(piso, pisos.get(piso, {}).get('zmin', 0))
+        cota = (pisos['P6']['zmax'] - 0.5) if piso == 'CUBIERTA' else cota_techo(piso) if techo else cota_piso.get(piso, pisos.get(piso, {}).get('zmin', 0))
         for ext, hue in islas(contornos(h)):
             a = area(ext) - sum(area(c) for c in hue)
             if a < 0.02:
@@ -181,12 +216,20 @@ for archivo in sorted(os.listdir(CARPETA), key=lambda a: (len(a), a)):
             ext, hue = simplificar(ext, hue)
             if len(ext) < 3:
                 continue
+            # Punto para la etiqueta del código: dentro de la zona, lejos del borde
+            try:
+                from shapely.geometry import Polygon
+                rp = Polygon(ext, [c for c in hue if len(c) >= 3]).representative_point()
+                c_xy = a_modelo(rp.x, rp.y)
+            except Exception:
+                c_xy = a_modelo(sum(p[0] for p in ext) / len(ext), sum(p[1] for p in ext) / len(ext))
             zonas.append({'piso': piso_z, 'codigo': codigo, 'puntos': [a_modelo(x, y) for x, y in ext],
                           'huecos': [[a_modelo(x, y) for x, y in c] for c in hue], 'area': round(a, 2),
-                          'cota': round(cota, 3), **({'cubierta': True} if piso == 'CUBIERTA' else {})})
+                          'cota': round(cota, 3), 'c': c_xy, **({'capa': 'techo'} if techo else {}),
+                          **({'cubierta': True} if piso == 'CUBIERTA' else {})})
     if len(zonas) > n0:
-        hechos.add(piso)
-    print(f'{archivo}: {piso}, {nh} sombreados, {len(zonas) - n0} zonas')
+        hechos.add(clave)
+    print(f'{archivo}: {piso}{" (techo)" if techo else ""}, {nh} sombreados, {len(zonas) - n0} zonas')
 
 if sin_codigo:
     print('Sombreados sin código (capa):')
@@ -197,7 +240,10 @@ def orden(c):
     m = re.match(r'([A-E])(\d+)(?:\.(\d+))?', c)
     return (m.group(1), int(m.group(2)), int(m.group(3) or 0))
 
+ejes.pop('_archivo', None)
+# Etiquetas de ejes repetidas (burbuja a cada lado): se dejan las dos, son los extremos de cada eje
 json.dump({'fuente': 'EPAL-CRL-PLA-PTG-001 (planos de calificación, Revit)',
+           'giro': round(math.degrees(math.atan2(cy, cx)), 3), 'ejes': ejes,
            'leyenda': sorted(leyenda.values(), key=lambda l: orden(l['codigo'])), 'zonas': zonas},
           open(SALIDA, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
 print('Escrito', os.path.abspath(SALIDA), len(zonas), 'zonas,', len(leyenda), 'códigos', f'{os.path.getsize(SALIDA)/1e6:.2f} MB')

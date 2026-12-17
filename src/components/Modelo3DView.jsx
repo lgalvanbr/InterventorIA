@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -105,6 +105,119 @@ function texturaNumero(color, n) {
   return t;
 }
 
+// ---------- Tramas de los planos de calificación ----------
+// Cada código trae la definición de su trama de Revit (familias de líneas en metros: ángulo, base,
+// desplazamiento y trazos). Se dibuja una baldosa periódica y se repite sobre la zona, como en el plano.
+const hexRgba = (hex, a) => {
+  const h = (hex || '#000000').replace('#', '');
+  return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`;
+};
+const multiploComun = (periodos) => {
+  const ps = periodos.filter(p => p > 0.01);
+  if (!ps.length) return 1;
+  const base = Math.max(...ps);
+  for (let k = 1; k <= 12; k++) {
+    const w = base * k;
+    if (ps.every(p => { const r = (w / p) % 1; return r < 0.02 || r > 0.98; })) return Math.min(w, 3);
+  }
+  return base;
+};
+function texturaPatron(item) {
+  const color = item.color || '#e11d48';
+  const pat = item.patron || { solido: true };
+  const c = document.createElement('canvas');
+  if (pat.solido || !pat.familias?.length) {
+    c.width = c.height = 4;
+    const x = c.getContext('2d');
+    x.fillStyle = hexRgba(color, 0.62);
+    x.fillRect(0, 0, 4, 4);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return { textura: t, W: 1, H: 1 };
+  }
+  // Periodos de la baldosa en x e y (las tramas de estos planos son de 0° y 90°)
+  const px = [];
+  const py = [];
+  pat.familias.forEach(f => {
+    const L = f.d.reduce((a, v) => a + Math.abs(v), 0);
+    const sep = Math.abs(f.o[1]) || 0.1;
+    let k = 1;
+    if (L > 0) while (k < 12 && Math.abs(((k * f.o[0]) / L) % 1) > 0.02 && Math.abs(((k * f.o[0]) / L) % 1) < 0.98) k++;
+    const vertical = Math.abs(((f.a % 180) + 180) % 180 - 90) < 1;
+    if (vertical) { px.push(sep * k); if (L > 0) py.push(L); } else { py.push(sep * k); if (L > 0) px.push(L); }
+  });
+  const W = multiploComun(px);
+  const H = multiploComun(py);
+  const S = Math.max(160, Math.min(900, 420 / Math.max(W, H))); // píxeles por metro
+  c.width = Math.max(8, Math.round(W * S));
+  c.height = Math.max(8, Math.round(H * S));
+  const x = c.getContext('2d');
+  x.fillStyle = hexRgba(color, 0.32);
+  x.fillRect(0, 0, c.width, c.height);
+  x.setTransform(c.width / W, 0, 0, -c.height / H, 0, c.height); // metros, y hacia arriba
+  x.strokeStyle = hexRgba(color, 1);
+  x.fillStyle = hexRgba(color, 1);
+  x.lineWidth = Math.max(0.006, 1.6 / S);
+  pat.familias.forEach(f => {
+    const vertical = Math.abs(((f.a % 180) + 180) % 180 - 90) < 1;
+    const L = f.d.reduce((a, v) => a + Math.abs(v), 0);
+    const sep = f.o[1] || 0.1;
+    const nFilas = Math.ceil((vertical ? 3 * W : 3 * H) / Math.abs(sep)) + 2;
+    for (let k = -nFilas; k <= nFilas; k++) {
+      // Fila k: desplazada k·sep en la perpendicular y k·o[0] a lo largo de la línea
+      const perp = (vertical ? -f.b[0] : f.b[1]) + k * sep;
+      const ini = (vertical ? f.b[1] : f.b[0]) + k * f.o[0];
+      const largo = vertical ? H : W;
+      const dibuja = (a0, a1) => {
+        x.beginPath();
+        if (vertical) { x.moveTo(-perp, a0); x.lineTo(-perp, a1); } else { x.moveTo(a0, perp); x.lineTo(a1, perp); }
+        x.stroke();
+      };
+      const punto = (a0) => {
+        x.beginPath();
+        if (vertical) x.arc(-perp, a0, x.lineWidth * 1.2, 0, Math.PI * 2); else x.arc(a0, perp, x.lineWidth * 1.2, 0, Math.PI * 2);
+        x.fill();
+      };
+      if (!L) { dibuja(-largo, 2 * largo); continue; }
+      let t = ini - Math.ceil((ini + largo) / L) * L;
+      while (t < 2 * largo) {
+        for (const d of f.d) {
+          if (d > 0) dibuja(t, t + d); else if (d === 0) punto(t);
+          t += Math.abs(d);
+        }
+      }
+    }
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return { textura: t, W, H };
+}
+// Etiqueta de texto para el modelo (código de zona, eje, número de espacio), en metros
+function texturaTexto(texto, { fondo = '#ffffff', borde = '#0f172a', tinta = '#0f172a', circulo = false } = {}) {
+  const c = document.createElement('canvas');
+  const x = c.getContext('2d');
+  const fs = 64;
+  x.font = `800 ${fs}px system-ui, sans-serif`;
+  const w = circulo ? fs * 1.6 : Math.ceil(x.measureText(texto).width + fs * 0.7);
+  const h = circulo ? fs * 1.6 : Math.ceil(fs * 1.35);
+  c.width = w; c.height = h;
+  x.font = `800 ${fs}px system-ui, sans-serif`;
+  x.fillStyle = fondo;
+  x.strokeStyle = borde;
+  x.lineWidth = 6;
+  x.beginPath();
+  if (circulo) x.arc(w / 2, h / 2, w / 2 - 4, 0, Math.PI * 2); else x.roundRect(3, 3, w - 6, h - 6, 14);
+  x.fill(); x.stroke();
+  x.fillStyle = tinta;
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.fillText(texto, w / 2, h / 2 + 3);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return { textura: t, aspecto: w / h };
+}
+
 // Explicación que aparece al pasar el cursor o al llegar con el teclado
 function Pista({ texto, lado = 'abajo', children }) {
   const [ver, setVer] = useState(false);
@@ -186,6 +299,9 @@ export default function Modelo3DView({ frentes = [] }) {
   const [lesionesData, setLesionesData] = useState(null);
   const [leerMas, setLeerMas] = useState(false);
   const [filtroComp, setFiltroComp] = useState('todos');
+  const [capaVista, setCapaVista] = useState('piso'); // 'piso' (plantas) | 'techo' (cielorrasos: vigas, entrepisos)
+  const [verEjes, setVerEjes] = useState(true);
+  const [verCodigos, setVerCodigos] = useState(true);
   const [verTipo, setVerTipo] = useState({ registro: true, lesion: true, obra: true }); // capas de cámaras
   const [verFotos, setVerFotos] = useState(true);
   const [puntoSel, setPuntoSel] = useState(null); // punto de fotos tocado
@@ -254,6 +370,10 @@ export default function Modelo3DView({ frentes = [] }) {
     desplaza.add(raiz);
     const afectGrupo = new THREE.Group();
     raiz.add(afectGrupo);
+    const etiquetasGrupo = new THREE.Group(); // códigos sobre las zonas y números de espacio
+    raiz.add(etiquetasGrupo);
+    const ejesGrupo = new THREE.Group(); // grilla estructural con sus letras y números
+    raiz.add(ejesGrupo);
     const fotosGrupo = new THREE.Group();
     raiz.add(fotosGrupo);
     const detalleGrupo = new THREE.Group(); // fotos numeradas del espacio elegido
@@ -263,10 +383,14 @@ export default function Modelo3DView({ frentes = [] }) {
     const norte = new THREE.Vector3(0, 0, -1).applyAxisAngle(ejeY, giro);
 
     const camera = new THREE.PerspectiveCamera(50, el.clientWidth / el.clientHeight, 0.1, 5000);
-    const controls = new OrbitControls(camera, renderer.domElement);
+    // Navegación como en un mapa: arrastrar mueve, la rueda acerca hacia donde apunta el cursor y el
+    // clic derecho (o dos dedos) gira; la cámara no baja del piso
+    const controls = new MapControls(camera, renderer.domElement);
     controls.enableDamping = !reduceMotion();
     controls.dampingFactor = 0.08;
-    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    controls.screenSpacePanning = false;
+    controls.zoomToCursor = true;
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(84);
     camera.position.set(centro.x + radio * 1.3, centro.y + radio * 0.9, centro.z + radio * 1.3);
     controls.target.copy(centro);
     controls.update();
@@ -274,7 +398,7 @@ export default function Modelo3DView({ frentes = [] }) {
     const plano = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6); // corte horizontal (y arriba)
     const pisos = new Map();
     const teclas = new Set();
-    const m = { renderer, scene, camera, controls, pisos, afect: afectGrupo, fotos: fotosGrupo, detalle: detalleGrupo, raiz, plano, centro, radio, bb, aMundo, norte, teclas, vuelo: null };
+    const m = { renderer, scene, camera, controls, pisos, afect: afectGrupo, fotos: fotosGrupo, detalle: detalleGrupo, etiquetas: etiquetasGrupo, ejes: ejesGrupo, raiz, plano, centro, radio, bb, aMundo, norte, teclas, vuelo: null };
     motor.current = m;
     if (import.meta.env.DEV) window.__modelo3d = m; // depuración local
 
@@ -395,19 +519,76 @@ export default function Modelo3DView({ frentes = [] }) {
   useEffect(() => {
     const m = motor.current;
     if (!m || !afect) return;
-    m.afect.clear();
+    const liberar = (g) => { g.children.forEach(o => { o.geometry?.dispose?.(); o.material?.map?.dispose?.(); o.material?.dispose?.(); }); g.clear(); };
+    liberar(m.afect);
+    liberar(m.etiquetas);
+    liberar(m.ejes);
+    // Trama de cada código (una textura compartida), orientada como el plano
+    const giroTrama = THREE.MathUtils.degToRad(afect.giro || 0);
+    const aniso = m.renderer.capabilities.getMaxAnisotropy();
+    const tramas = {};
+    (afect.leyenda || []).forEach(l => {
+      const tr = texturaPatron(l);
+      tr.textura.repeat.set(1 / tr.W, 1 / tr.H);
+      tr.textura.rotation = -giroTrama;
+      tr.textura.anisotropy = aniso;
+      tramas[l.codigo] = tr.textura;
+    });
+    const etiquetaMat = {};
     (afect.zonas || []).forEach((z, idx) => {
       const piso = meta?.pisos.find(p => p.id === z.piso);
       if (!piso || !z.puntos?.length) return;
       const forma = new THREE.Shape(z.puntos.map(([x, y]) => new THREE.Vector2(x, y)));
       (z.huecos || []).forEach(h => forma.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y)))));
-      const color = afect.leyenda?.find(l => l.codigo === z.codigo)?.color || '#e11d48';
-      const malla = new THREE.Mesh(new THREE.ShapeGeometry(forma), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }));
+      const leg = afect.leyenda?.find(l => l.codigo === z.codigo);
+      const mat = tramas[z.codigo]
+        ? new THREE.MeshBasicMaterial({ map: tramas[z.codigo], transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false })
+        : new THREE.MeshBasicMaterial({ color: leg?.color || '#e11d48', transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false });
+      mat.userData.compartida = true;
+      const malla = new THREE.Mesh(new THREE.ShapeGeometry(forma), mat);
       malla.position.z = (z.cota ?? nivelDe(meta, piso)) + 0.06;
       malla.renderOrder = 2;
       malla.userData = { zona: z, idx, piso: piso.nombre, cota: malla.position.z };
       m.afect.add(malla);
+      // Código sobre la zona, como en el plano (solo zonas con espacio para leerlo)
+      if (z.c && z.area >= 2.5) {
+        if (!etiquetaMat[z.codigo]) {
+          const tx = texturaTexto(z.codigo, { borde: leg?.color || '#0f172a' });
+          etiquetaMat[z.codigo] = { mat: new THREE.SpriteMaterial({ map: tx.textura, depthTest: false, transparent: true }), aspecto: tx.aspecto };
+        }
+        const e = etiquetaMat[z.codigo];
+        const sp = new THREE.Sprite(e.mat);
+        const alto = Math.min(1.1, 0.45 + Math.sqrt(z.area) * 0.08);
+        sp.scale.set(alto * e.aspecto, alto, 1);
+        sp.position.set(z.c[0], z.c[1], malla.position.z + 0.15);
+        sp.renderOrder = 4;
+        sp.userData = { etiquetaDe: idx, zona: z };
+        m.etiquetas.add(sp);
+      }
     });
+    // Grilla estructural (ejes A…K y 01…16): líneas y burbujas, a la altura del piso elegido
+    const ejes = afect.ejes;
+    if (ejes?.lineas?.length) {
+      const pos = [];
+      ejes.lineas.forEach(([x1, y1, x2, y2]) => pos.push(x1, y1, 0, x2, y2, 0));
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const lineas = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#475569', transparent: true, opacity: 0.55, depthTest: false }));
+      lineas.renderOrder = 1;
+      m.ejes.add(lineas);
+      const vistos = new Set();
+      ejes.etiquetas.forEach(et => {
+        const k = `${et.t}|${Math.round(et.x)}|${Math.round(et.y)}`;
+        if (vistos.has(k)) return;
+        vistos.add(k);
+        const tx = texturaTexto(et.t, { circulo: true, borde: '#475569', tinta: '#1e293b' });
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx.textura, depthTest: false, transparent: true }));
+        sp.scale.set(1.5, 1.5, 1);
+        sp.position.set(et.x, et.y, 0.1);
+        sp.renderOrder = 4;
+        m.ejes.add(sp);
+      });
+    }
   }, [afect, meta, progreso.total]);
 
   // ---------- Fotos del sitio: registro fotográfico (fichas) y fotos de obra ubicadas en las plantas ----------
@@ -508,7 +689,21 @@ export default function Modelo3DView({ frentes = [] }) {
       };
     });
   }, [fotosLesion, verAfect, codigosOff, filtroComp, puntosFotos]);
-  const todosPuntos = useMemo(() => [...puntosFotos, ...puntosLesion], [puntosFotos, puntosLesion]);
+  // Una sola cámara por espacio: si un espacio tiene fotos de lesión y registro, se juntan en la roja
+  // (su panel muestra las fotos numeradas y debajo el registro del espacio)
+  const todosPuntos = useMemo(() => {
+    const conLesion = verTipo.lesion !== false ? puntosLesion : [];
+    const registro = verTipo.registro !== false ? puntosFotos.filter(pt => pt.tipo === 'registro') : [];
+    const otros = puntosFotos.filter(pt => pt.tipo !== 'registro');
+    const usados = new Set();
+    const juntos = conLesion.map(g => {
+      const r = g.espacio ? registro.find(pt => pt.id === g.espacio) : null;
+      if (!r) return g;
+      usados.add(r.id);
+      return { ...g, x: r.x, y: r.y, registro: r };
+    });
+    return [...registro.filter(pt => !usados.has(pt.id)), ...otros, ...juntos];
+  }, [puntosFotos, puntosLesion, verTipo]);
 
   useEffect(() => {
     const m = motor.current;
@@ -619,21 +814,30 @@ export default function Modelo3DView({ frentes = [] }) {
     m.afect.children.forEach(o => {
       const z = o.userData.zona;
       const i = meta.pisos.findIndex(p => p.id === z.piso);
-      o.visible = verAfect && !codigosOff.has(z.codigo) && (pisoSel === 'TODOS' || i === idx);
+      o.visible = verAfect && !codigosOff.has(z.codigo) && (pisoSel === 'TODOS' || i === idx) && (z.capa || 'piso') === capaVista;
       const elegido = seleccion?.idx === o.userData.idx;
       const mismo = hover && z.codigo === hover;
-      o.material.opacity = elegido ? 0.95 : seleccion ? 0.3 : mismo ? 0.85 : 0.6;
+      const conTrama = !!o.material.map;
+      o.material.opacity = elegido ? 1 : seleccion ? 0.3 : mismo ? (conTrama ? 1 : 0.85) : (conTrama ? 0.9 : 0.6);
     });
+    // Códigos sobre las zonas: solo en el piso elegido
+    m.etiquetas.children.forEach(o => {
+      const z = o.userData.zona;
+      o.visible = verCodigos && verAfect && pisoSel !== 'TODOS' && z.piso === pisoSel && !codigosOff.has(z.codigo) && (z.capa || 'piso') === capaVista;
+    });
+    // Grilla a la altura del piso elegido (o del techo, si se ve el cielorraso)
+    m.ejes.visible = verEjes && pisoSel !== 'TODOS' && !!sel;
+    if (sel) m.ejes.position.z = nivelDe(meta, sel) + 0.04;
     // Fotos: solo las del piso elegido (con todo el edificio serían demasiadas marcas)
     m.fotos.children.forEach(o => {
       const pt = o.userData.punto;
-      o.visible = verFotos && verTipo[pt.tipo] !== false && pisoSel !== 'TODOS' && pt.piso === pisoSel
+      o.visible = verFotos && (pt.tipo === 'obra' ? verTipo.obra !== false : true) && pisoSel !== 'TODOS' && pt.piso === pisoSel
         && !(puntoSel?.tipo === 'lesion' && puntoSel.id === pt.id); // en su lugar van las fotos numeradas
       // Con un espacio de lesiones abierto, las demás cámaras se achican para no distraer
       const k = puntoSel?.id === pt.id ? 0.065 : puntoSel?.tipo === 'lesion' ? 0.028 : 0.045;
       o.scale.set(k, k, 1);
     });
-  }, [pisoSel, corte, verAfect, codigosOff, meta, progreso.cargados, afect, seleccion, hover, verFotos, puntoSel, todosPuntos, filtroComp, verTipo]);
+  }, [pisoSel, corte, verAfect, codigosOff, meta, progreso.cargados, afect, seleccion, hover, verFotos, puntoSel, todosPuntos, filtroComp, verTipo, capaVista, verEjes, verCodigos]);
 
   // ---------- Cámara ----------
   const volarA = useCallback((pos, target, dur = 700) => {
@@ -667,8 +871,8 @@ export default function Modelo3DView({ frentes = [] }) {
       setModo('recorrido');
       m.renderer.domElement.focus({ preventScroll: true });
     } else if (vista === 'piso' && sel) {
-      // Vista inclinada del piso elegido
-      volarA(new THREE.Vector3(c.x + r * 0.85, y0 + r * 1.1, c.z + r * 0.85), c);
+      // Vista del piso elegido casi desde arriba (se lee como el plano) con algo de inclinación
+      volarA(new THREE.Vector3(c.x + r * 0.45, y0 + r * 1.45, c.z + r * 0.45), c);
       setModo('orbita');
     } else {
       volarA(new THREE.Vector3(m.centro.x + m.radio * 1.3, m.centro.y + m.radio * 0.9, m.centro.z + m.radio * 1.3), m.centro);
@@ -754,6 +958,18 @@ export default function Modelo3DView({ frentes = [] }) {
     const m = motor.current;
     if (!m) return;
     m.controls.rotateSpeed = modo === 'recorrido' ? 0.35 : 1;
+    // Al caminar, arrastrar es mirar alrededor (como en un recorrido); en las demás vistas, mover el plano
+    if (modo === 'recorrido') {
+      m.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      m.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+      m.controls.maxPolarAngle = Math.PI;
+      m.controls.zoomToCursor = false;
+    } else {
+      m.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+      m.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+      m.controls.maxPolarAngle = THREE.MathUtils.degToRad(84);
+      m.controls.zoomToCursor = true;
+    }
   }, [modo]);
 
   // Tocar una afectación muestra qué es; con el ratón, pasar por encima muestra el nombre
@@ -971,9 +1187,10 @@ export default function Modelo3DView({ frentes = [] }) {
   // ---------- Leyenda ----------
   const conteos = useMemo(() => {
     const c = {};
-    (afect?.zonas || []).forEach(z => { if (pisoSel === 'TODOS' || z.piso === pisoSel) { const k = z.codigo; c[k] = c[k] || { n: 0, area: 0 }; c[k].n += 1; c[k].area += z.area || 0; } });
+    (afect?.zonas || []).forEach(z => { if ((pisoSel === 'TODOS' || z.piso === pisoSel) && (z.capa || 'piso') === capaVista) { const k = z.codigo; c[k] = c[k] || { n: 0, area: 0 }; c[k].n += 1; c[k].area += z.area || 0; } });
     return c;
-  }, [afect, pisoSel]);
+  }, [afect, pisoSel, capaVista]);
+  const hayTecho = useMemo(() => (afect?.zonas || []).some(z => z.capa === 'techo'), [afect]);
   const grupos = useMemo(() => {
     const g = [];
     codigos.filter(l => conteos[l.codigo]).forEach(l => {
@@ -1017,7 +1234,25 @@ export default function Modelo3DView({ frentes = [] }) {
           );
         })}
       </ol>
-      <p className={`mt-3 text-xs font-bold uppercase tracking-wide text-slate-500 ${horizontal ? 'hidden' : ''}`}>Fichas completas</p>
+      {pt.registro && (
+        <div className={horizontal ? 'mt-2' : 'mt-3'}>
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Registro fotográfico del espacio · {pt.registro.fotos.length} fotos</p>
+          <ul className={horizontal ? '-mx-1 mt-1 flex gap-1.5 overflow-x-auto px-1' : 'mt-1 grid grid-cols-3 gap-1.5'}>
+            {pt.registro.fotos.map((f, i) => (
+              <li key={f.src} className={horizontal ? 'w-20 shrink-0' : ''}>
+                <button type="button" onClick={() => setVisor({ fotos: pt.registro.fotos, indice: i })} aria-label={`Ver foto ${i + 1} del registro de ${pt.registro.titulo}`}
+                  className="block aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                  <img src={f.srcPequena} alt="" loading="lazy" className="h-full w-full object-cover" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {!horizontal && puedeAbrirFicha() && (
+            <button type="button" onClick={() => abrirFicha(pt.registro.ficha)} className="mt-1.5 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:border-primary"><BookOpen size={16} aria-hidden="true" /> Abrir la ficha del espacio</button>
+          )}
+        </div>
+      )}
+      <p className={`mt-3 text-xs font-bold uppercase tracking-wide text-slate-500 ${horizontal ? 'hidden' : ''}`}>Fichas completas de lesión</p>
       <ul className={`mt-1 flex flex-col gap-1 ${horizontal ? 'hidden' : ''}`}>
         {[...new Set(pt.items.map(it => it.ficha))].map(id => {
           const f = lesiones.find(x => x.ficha === id);
@@ -1190,8 +1425,8 @@ export default function Modelo3DView({ frentes = [] }) {
                 className="absolute bottom-2 left-[68px] right-[68px] z-10 mx-auto flex max-w-md items-start gap-2 rounded-xl bg-slate-900/90 p-3 text-sm text-white shadow-lg">
                 <p className="flex-1 leading-snug">
                   {tactil()
-                    ? <>Un dedo: <b>girar</b> · Pellizcar: <b>acercar</b> · Dos dedos: <b>mover</b> · Toca un color: <b>ver el daño</b></>
-                    : <>Arrastra: <b>girar</b> · Rueda: <b>acercar</b> · Clic derecho: <b>mover</b> · Clic en un color: <b>ver el daño</b></>}
+                    ? <>Un dedo: <b>mover</b> · Pellizcar: <b>acercar</b> · Dos dedos: <b>girar</b> · Toca un color: <b>ver el daño</b></>
+                    : <>Arrastra: <b>mover</b> · Rueda: <b>acercar</b> · Clic derecho: <b>girar</b> · Clic en un color: <b>ver el daño</b></>}
                 </p>
                 <button type="button" onClick={cerrarPista} aria-label="Entendido, ocultar la pista" className="-m-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-white/10"><X size={18} aria-hidden="true" /></button>
               </motion.div>
@@ -1347,8 +1582,9 @@ export default function Modelo3DView({ frentes = [] }) {
                   </div>
                   <h4 className="mt-2 text-sm font-black uppercase tracking-wide text-slate-500">Moverse</h4>
                   <ul className="mt-1 grid gap-1 text-[15px] text-slate-700">
-                    <li><b>Computador:</b> arrastra para girar, usa la rueda para acercar y el clic derecho para mover.</li>
-                    <li><b>Celular:</b> un dedo para girar, pellizca para acercar y dos dedos para mover.</li>
+                    <li><b>Computador:</b> arrastra para mover el plano, usa la rueda para acercar hacia donde apuntas y el clic derecho para girar.</li>
+                    <li><b>Celular:</b> un dedo para mover, pellizca para acercar y gira con dos dedos.</li>
+                    <li><b>Caminando:</b> arrastrar es mirar alrededor.</li>
                   </ul>
                   <h4 className="mt-3 text-sm font-black uppercase tracking-wide text-slate-500">Botones</h4>
                   <ul className="mt-1 grid gap-2 text-[15px] text-slate-700">
@@ -1404,6 +1640,25 @@ export default function Modelo3DView({ frentes = [] }) {
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:border-primary">
               {verAfect ? <Eye size={16} aria-hidden="true" /> : <EyeOff size={16} aria-hidden="true" />} {verAfect ? 'Ocultar todo' : 'Mostrar todo'}
             </button>
+          </div>
+          <div className="flex flex-col gap-1.5 rounded-lg border border-slate-200 p-2">
+            {hayTecho && (
+              <div role="group" aria-label="Qué plano ver" className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+                {[['piso', 'Piso', 'Plantas: lo que se ve en el piso y los muros'], ['techo', 'Techo y estructura', 'Cielorrasos: lo que se ve al mirar hacia arriba (vigas, entrepisos)']].map(([id, txt, ayuda]) => (
+                  <button key={id} type="button" onClick={() => { setCapaVista(id); setSeleccion(null); }} aria-pressed={capaVista === id} title={ayuda}
+                    className={`min-h-[44px] rounded-md px-2 text-sm font-bold ${capaVista === id ? 'bg-white text-slate-900 shadow' : 'text-slate-600 hover:text-slate-900'}`}>{txt}</button>
+                ))}
+              </div>
+            )}
+            {capaVista === 'techo' && <p className="text-xs text-slate-600">Daños del cielorraso: vigas, entrepisos y techos vistos desde abajo, a su altura real.</p>}
+            <div className="flex flex-wrap gap-1.5">
+              {[[verCodigos, setVerCodigos, 'Códigos en el plano'], [verEjes, setVerEjes, 'Ejes A–K / 01–16']].map(([v, set, txt]) => (
+                <button key={txt} type="button" onClick={() => set(x => !x)} aria-pressed={v}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${v ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-600'}`}>
+                  {v ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />} {txt}
+                </button>
+              ))}
+            </div>
           </div>
           {lesiones.length > 0 && (
             <div role="group" aria-label="Componente de las fichas de lesión" className="flex flex-wrap items-center gap-1.5">
