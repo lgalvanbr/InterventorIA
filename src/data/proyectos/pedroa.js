@@ -138,6 +138,15 @@ export const PEDROA_CONFIG = {
     // accesos sobre la Séptima, fachada sur hacia la Calle 12C)
     calles: { arriba: 'Av. Jiménez', derecha: 'Carrera 7.ª', abajo: 'Calle 12C', izquierda: 'Carrera 8.ª' }
   },
+  // Modelo 3D (IFC EPAL-CRL-M3D-PAT-001 convertido por piso con scripts/proyectos/pedroa_modelo3d.py)
+  // y afectaciones de los planos de calificación (EPAL-CRL-PLA-PTG-001) encima, piso por piso
+  modelo3d: {
+    url: '/proyectos/pedroa/modelo3d/modelo.json',
+    afectaciones: '/proyectos/pedroa/modelo3d/afectaciones.json',
+    trimbleUrl: 'https://web.connect.trimble.com/projects/8vqTrvAIcsc/viewer/3d/?modelId=6-PylRFdaAA',
+    // El IFC viene orientado al norte real; se gira para alinearlo con los planos (norte ~39° a la izquierda)
+    giroGrados: 39
+  },
   // Documentos en Trimble Connect: árbol por especialidad para que cada especialista encuentre el
   // documento y copie su enlace (vista Documentos Trimble). proyectoUrl: enlace al proyecto en
   // Trimble Connect, cuando se tenga (también se puede pegar desde la app).

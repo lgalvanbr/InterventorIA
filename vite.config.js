@@ -49,6 +49,10 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            // three.js solo lo usa el visor 3D (vista perezosa): en su propio paquete
+            if (/node_modules[\\/]three[\\/]/.test(id)) {
+              return 'vendor-three';
+            }
             if (id.includes('leaflet')) {
               return 'vendor-leaflet';
             }

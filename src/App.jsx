@@ -49,6 +49,7 @@ const MapView = lazyWithRetry(() => import('./components/MapView'));
 const ProjectInfo = lazyWithRetry(() => import('./components/ProjectInfo'));
 const FichasView = lazyWithRetry(() => import('./components/FichasView'));
 const TrimbleView = lazyWithRetry(() => import('./components/TrimbleView'));
+const Modelo3DView = lazyWithRetry(() => import('./components/Modelo3DView'));
 
 // Componente visual elegante de carga para transiciones entre módulos
 function ViewLoadingFallback() {
@@ -748,6 +749,10 @@ export default function App() {
 
         {view === 'fichas' && (
           <FichasView fichaInicial={fichaPedida} />
+        )}
+
+        {view === 'modelo3d' && (
+          <Modelo3DView />
         )}
 
         {view === 'trimble' && (
