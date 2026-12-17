@@ -79,6 +79,32 @@ function texturaCamara(color, n = 1) {
   return t;
 }
 
+// Color de un código de lesión para numerar sus fotos: el de la leyenda de Revit o, si no está, uno por grupo
+const COLOR_LETRA = { A: '#2563eb', B: '#ea580c', C: '#7c3aed', D: '#16a34a', E: '#dc2626' };
+const textoSobre = (hex) => {
+  const h = (hex || '#000000').replace('#', '');
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? '#0f172a' : '#ffffff';
+};
+// Marca numerada de una foto (círculo del color de su código con el número)
+function texturaNumero(color, n) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = color;
+  x.strokeStyle = '#ffffff';
+  x.lineWidth = 12;
+  x.beginPath(); x.arc(64, 64, 52, 0, Math.PI * 2); x.fill(); x.stroke();
+  x.fillStyle = textoSobre(color);
+  x.font = `900 ${n > 9 ? 54 : 64}px system-ui, sans-serif`;
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.fillText(String(n), 64, 68);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 // Explicación que aparece al pasar el cursor o al llegar con el teclado
 function Pista({ texto, lado = 'abajo', children }) {
   const [ver, setVer] = useState(false);
@@ -149,6 +175,8 @@ export default function Modelo3DView({ frentes = [] }) {
   const [seleccion, setSeleccion] = useState(null); // { zona, idx, piso }
   const [hover, setHover] = useState(null); // código bajo el cursor
   const [hoverFoto, setHoverFoto] = useState(null); // punto de fotos bajo el cursor
+  const [detActivo, setDetActivo] = useState(null); // foto numerada resaltada (índice en el espacio elegido)
+  const [esAncho, setEsAncho] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(min-width: 1024px)').matches);
   const [abierto, setAbierto] = useState(null); // código con la explicación desplegada en la leyenda
   const [ayuda, setAyuda] = useState(false);
   const [pantallaCompleta, setPantallaCompleta] = useState(false);
@@ -228,6 +256,8 @@ export default function Modelo3DView({ frentes = [] }) {
     raiz.add(afectGrupo);
     const fotosGrupo = new THREE.Group();
     raiz.add(fotosGrupo);
+    const detalleGrupo = new THREE.Group(); // fotos numeradas del espacio elegido
+    raiz.add(detalleGrupo);
     const ejeY = new THREE.Vector3(0, 1, 0);
     const aMundo = (x, y, z) => new THREE.Vector3(x, z, -y).sub(centro).applyAxisAngle(ejeY, giro).add(centro);
     const norte = new THREE.Vector3(0, 0, -1).applyAxisAngle(ejeY, giro);
@@ -244,7 +274,7 @@ export default function Modelo3DView({ frentes = [] }) {
     const plano = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6); // corte horizontal (y arriba)
     const pisos = new Map();
     const teclas = new Set();
-    const m = { renderer, scene, camera, controls, pisos, afect: afectGrupo, fotos: fotosGrupo, raiz, plano, centro, radio, bb, aMundo, norte, teclas, vuelo: null };
+    const m = { renderer, scene, camera, controls, pisos, afect: afectGrupo, fotos: fotosGrupo, detalle: detalleGrupo, raiz, plano, centro, radio, bb, aMundo, norte, teclas, vuelo: null };
     motor.current = m;
     if (import.meta.env.DEV) window.__modelo3d = m; // depuración local
 
@@ -503,6 +533,69 @@ export default function Modelo3DView({ frentes = [] }) {
     return () => Object.values(mats).forEach(x => { x.map?.dispose(); x.dispose(); });
   }, [todosPuntos, meta, progreso.total]);
 
+  // ---------- Fotos numeradas del espacio elegido ----------
+  const colorDe = useCallback((c) => codigos.find(l => l.codigo === c)?.color || COLOR_LETRA[(c || 'A')[0]] || COLOR_FOTO.lesion, [codigos]);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const f = () => setEsAncho(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, []);
+  useEffect(() => {
+    const m = motor.current;
+    if (!m || !meta) return undefined;
+    m.detalle.children.forEach(o => { o.material.map?.dispose(); o.material.dispose(); });
+    m.detalle.clear();
+    if (puntoSel?.tipo !== 'lesion') return undefined;
+    const piso = meta.pisos.find(p => p.id === puntoSel.piso);
+    const z = (puntoSel.cota ?? (piso ? nivelDe(meta, piso) : 0)) + 1.0;
+    const usados = [];
+    puntoSel.items.forEach((it, i) => {
+      // Fotos marcadas en el mismo sitio: se reparten en un círculo pequeño para que se vean todas
+      let { x, y } = it;
+      const repetidas = usados.filter(u => Math.hypot(u[0] - x, u[1] - y) < 0.35).length;
+      if (repetidas) { const a = repetidas * 2.4; x += Math.cos(a) * 0.45; y += Math.sin(a) * 0.45; }
+      usados.push([x, y]);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: texturaNumero(colorDe(it.codigo), i + 1), sizeAttenuation: false, depthTest: false, transparent: true }));
+      sp.position.set(x, y, z);
+      sp.scale.set(0.034, 0.034, 1);
+      sp.renderOrder = 6;
+      sp.userData = { detalle: i };
+      m.detalle.add(sp);
+    });
+    return undefined;
+  }, [puntoSel, meta, colorDe, progreso.total]);
+  useEffect(() => {
+    const m = motor.current;
+    if (!m) return;
+    m.detalle.children.forEach(o => {
+      const k = o.userData.detalle === detActivo ? 0.052 : 0.034;
+      o.scale.set(k, k, 1);
+      o.renderOrder = o.userData.detalle === detActivo ? 7 : 6;
+    });
+  }, [detActivo, puntoSel]);
+  // Al elegir un espacio con fotos de lesión, acercarse para ver dónde se tomó cada una
+  useEffect(() => {
+    setDetActivo(null);
+    const m = motor.current;
+    if (!m || !meta || puntoSel?.tipo !== 'lesion') return;
+    const xs = puntoSel.items.map(it => it.x);
+    const ys = puntoSel.items.map(it => it.y);
+    const piso = meta.pisos.find(p => p.id === puntoSel.piso);
+    const z0 = puntoSel.cota ?? (piso ? nivelDe(meta, piso) : 0);
+    const c = m.aMundo((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, z0);
+    const r = Math.max(Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)), 7);
+    const pos = new THREE.Vector3(c.x + r * 0.7, z0 + r * 1.5, c.z + r * 0.7);
+    if (!esAncho) {
+      // En el celular la tira de fotos tapa la mitad de abajo: se mira un punto más cerca para que
+      // el espacio quede en la mitad de arriba
+      const f = c.clone().sub(pos).setY(0).normalize().multiplyScalar(r * 0.35);
+      pos.sub(f);
+      c.sub(f);
+    }
+    volarA(pos, c, 800);
+  }, [puntoSel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---------- Visibilidad por piso, corte, filtros y resaltado ----------
   useEffect(() => {
     const m = motor.current;
@@ -534,8 +627,10 @@ export default function Modelo3DView({ frentes = [] }) {
     // Fotos: solo las del piso elegido (con todo el edificio serían demasiadas marcas)
     m.fotos.children.forEach(o => {
       const pt = o.userData.punto;
-      o.visible = verFotos && verTipo[pt.tipo] !== false && pisoSel !== 'TODOS' && pt.piso === pisoSel;
-      const k = puntoSel?.id === pt.id ? 0.065 : 0.045;
+      o.visible = verFotos && verTipo[pt.tipo] !== false && pisoSel !== 'TODOS' && pt.piso === pisoSel
+        && !(puntoSel?.tipo === 'lesion' && puntoSel.id === pt.id); // en su lugar van las fotos numeradas
+      // Con un espacio de lesiones abierto, las demás cámaras se achican para no distraer
+      const k = puntoSel?.id === pt.id ? 0.065 : puntoSel?.tipo === 'lesion' ? 0.028 : 0.045;
       o.scale.set(k, k, 1);
     });
   }, [pisoSel, corte, verAfect, codigosOff, meta, progreso.cargados, afect, seleccion, hover, verFotos, puntoSel, todosPuntos, filtroComp, verTipo]);
@@ -637,7 +732,7 @@ export default function Modelo3DView({ frentes = [] }) {
       setPisoSel(pf.piso);
       setCorte(true);
       setPuntoSel(pf);
-      setTimeout(() => irA('piso', pf.piso), 300);
+      if (pf.tipo !== 'lesion') setTimeout(() => irA('piso', pf.piso), 300); // las de lesión ya acercan la cámara
       return;
     }
     if (e.piso && meta.pisos.some(p => p.id === e.piso)) {
@@ -671,7 +766,9 @@ export default function Modelo3DView({ frentes = [] }) {
       const r = el.getBoundingClientRect();
       const p = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(p, m.camera);
-      // Las marcas de fotos van por encima de todo: se buscan primero
+      // Las marcas de fotos van por encima de todo: se buscan primero (las numeradas antes que las cámaras)
+      const det = ray.intersectObjects(m.detalle.children.filter(o => o.visible), false)[0];
+      if (det) return det;
       const foto = ray.intersectObjects(m.fotos.children.filter(o => o.visible), false)[0];
       if (foto) return foto;
       return ray.intersectObjects(m.afect.children.filter(o => o.visible), false)[0];
@@ -683,7 +780,14 @@ export default function Modelo3DView({ frentes = [] }) {
     const up = (e) => {
       if (performance.now() - t0 > 300 || Math.hypot(e.clientX - x0, e.clientY - y0) > 8) return;
       const hit = golpe(e);
+      if (hit?.object.userData.detalle != null) {
+        const i = hit.object.userData.detalle;
+        setDetActivo(i);
+        document.getElementById(`detalle-${i}`)?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+        return;
+      }
       if (hit?.object.userData.punto) {
+        setDetActivo(null);
         setPuntoSel(hit.object.userData.punto);
         setSeleccion(null);
         return;
@@ -699,8 +803,10 @@ export default function Modelo3DView({ frentes = [] }) {
       requestAnimationFrame(() => {
         pendiente = false;
         const hit = golpe(e);
-        const pt = hit?.object.userData.punto || null;
-        const cod = hit && !pt ? hit.object.userData.zona.codigo : null;
+        const di = hit?.object.userData.detalle;
+        if (di != null) setDetActivo(di);
+        const pt = di != null ? null : (hit?.object.userData.punto || null);
+        const cod = hit && !pt && di == null ? hit.object.userData.zona.codigo : null;
         setHoverFoto(prev => (prev?.id === pt?.id ? prev : pt));
         el.style.cursor = hit ? 'pointer' : '';
         if (etiquetaHover.current && hit) {
@@ -878,6 +984,59 @@ export default function Modelo3DView({ frentes = [] }) {
     return g;
   }, [codigos, conteos]);
   const alternarCodigo = (c) => setCodigosOff(s => { const t = new Set(s); if (t.has(c)) t.delete(c); else t.add(c); return t; });
+
+  // Lista numerada de las fotos del espacio elegido: mismo número y color que su marca en el modelo
+  // horizontal: tira deslizable (celular), para que el modelo con los números siga a la vista
+  const listaDetalle = (pt, horizontal = false) => (
+    <>
+      <ol className={horizontal ? '-mx-1 flex snap-x snap-mandatory gap-2 overflow-x-auto px-1 pb-1' : 'flex flex-col gap-2'} aria-label="Fotos numeradas">
+        {pt.items.map((it, i) => {
+          const color = colorDe(it.codigo);
+          const activo = detActivo === i;
+          return (
+            <li key={`${it.ficha}-${it.n}`} id={`detalle-${i}`} className={horizontal ? 'w-[200px] shrink-0 snap-start' : ''}>
+              <button type="button" onMouseEnter={() => setDetActivo(i)} onFocus={() => setDetActivo(i)}
+                onClick={() => { setDetActivo(i); setVisor({ fotos: pt.fotos, indice: i }); }}
+                aria-label={`Foto ${i + 1}: ${it.codigoFicha} ${it.lesion}, ${it.componente}. ${it.texto || ''} Toca para verla en grande.`}
+                className={`flex w-full rounded-xl border p-2 text-left transition-colors ${horizontal ? 'h-full flex-col gap-1.5' : 'gap-2.5'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${activo ? 'border-slate-900 bg-slate-50 shadow-sm' : 'border-slate-200 hover:border-slate-400'}`}>
+                <span className={`relative shrink-0 ${horizontal ? 'block w-full' : ''}`}>
+                  <img src={it.foto.srcPequena} alt="" loading="lazy" className={`rounded-lg object-cover bg-slate-200 ${horizontal ? 'h-[64px] w-full' : 'h-[72px] w-24'}`} />
+                  <span className="absolute -left-1.5 -top-1.5 flex h-7 w-7 items-center justify-center rounded-full text-sm font-black ring-2 ring-white shadow"
+                    style={{ background: color, color: textoSobre(color) }} aria-hidden="true">{i + 1}</span>
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1">
+                    <span className="rounded px-1.5 py-0.5 text-[11px] font-black" style={{ background: color, color: textoSobre(color) }}>{it.codigoFicha}</span>
+                    <span className="text-sm font-bold leading-tight text-slate-900">{it.lesion}</span>
+                  </span>
+                  <span className={`block text-xs text-slate-500 ${horizontal ? 'truncate' : ''}`}>{it.componente} · ficha {it.ficha}</span>
+                  {it.texto && <span className={`mt-0.5 text-[13px] leading-snug text-slate-700 ${horizontal ? 'line-clamp-1' : 'line-clamp-3'}`}>{it.texto}</span>}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <p className={`mt-3 text-xs font-bold uppercase tracking-wide text-slate-500 ${horizontal ? 'hidden' : ''}`}>Fichas completas</p>
+      <ul className={`mt-1 flex flex-col gap-1 ${horizontal ? 'hidden' : ''}`}>
+        {[...new Set(pt.items.map(it => it.ficha))].map(id => {
+          const f = lesiones.find(x => x.ficha === id);
+          if (!f) return null;
+          return (
+            <li key={id}>
+              <button type="button" onClick={() => setVisor({ fotos: f.fotosVisor, indice: 0 })}
+                className="flex min-h-[44px] w-full items-center gap-2 rounded-lg border border-slate-200 px-2 text-left text-sm hover:border-primary">
+                <b className="text-slate-900">{f.ficha}</b>
+                <span className="min-w-0 flex-1 truncate text-slate-700">{f.codigo} {f.lesion} · {f.componente}</span>
+                <span className="shrink-0 text-xs text-slate-500">{f.fotosVisor.length} fotos</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+  const panelLateral = esAncho && puntoSel?.tipo === 'lesion';
 
   if (!cfg.url) return <div className="p-6 text-slate-600">Este proyecto no tiene modelo 3D.</div>;
 
@@ -1100,9 +1259,9 @@ export default function Modelo3DView({ frentes = [] }) {
             )}
           </AnimatePresence>
 
-          {/* Fotos del punto tocado */}
+          {/* Fotos del punto tocado (en pantallas anchas, las de lesión van en el panel lateral) */}
           <AnimatePresence>
-            {puntoSel && (
+            {puntoSel && !panelLateral && (
               <motion.section key={puntoSel.id} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={t}
                 aria-label="Fotos del sitio"
                 className="absolute bottom-2 left-2 right-2 z-30 max-h-[calc(100%-5rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl sm:left-[68px] sm:right-auto sm:w-[380px] sm:p-4">
@@ -1111,48 +1270,17 @@ export default function Modelo3DView({ frentes = [] }) {
                     <Camera size={20} aria-hidden="true" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{puntoSel.tipo === 'obra' ? 'Fotos de obra' : puntoSel.tipo === 'lesion' ? `Fichas de lesión · ${puntoSel.items.length} ${puntoSel.items.length === 1 ? 'foto' : 'fotos'} en este punto` : 'Registro fotográfico'} · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
-                    <h3 className="text-lg font-black leading-tight text-slate-900">{puntoSel.titulo}</h3>
-                    {puntoSel.subtitulo && puntoSel.tipo !== 'obra' && <p className="text-sm text-slate-600">{puntoSel.subtitulo}</p>}
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{puntoSel.tipo === 'obra' ? 'Fotos de obra' : puntoSel.tipo === 'lesion' ? `Lesiones · ${puntoSel.items.length} ${puntoSel.items.length === 1 ? 'foto' : 'fotos'}` : 'Registro fotográfico'} · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
+                    <h3 className="text-lg font-black leading-tight text-slate-900">{puntoSel.tipo === 'lesion' && puntoSel.lugar ? `${puntoSel.lugar} y alrededores` : puntoSel.titulo}</h3>
+                    {puntoSel.subtitulo && puntoSel.tipo === 'registro' && <p className="text-sm text-slate-600">{puntoSel.subtitulo}</p>}
+
                   </div>
+                  {puntoSel.tipo === 'lesion' && (
+                    <button type="button" onClick={compartir} aria-label="Enviar este espacio" className="-mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-primary hover:bg-slate-100"><Share2 size={20} aria-hidden="true" /></button>
+                  )}
                   <button type="button" onClick={() => setPuntoSel(null)} aria-label="Cerrar" className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
                 </div>
-                {puntoSel.tipo === 'lesion' && (
-                  <>
-                    <ul className="mt-3 grid grid-cols-2 gap-2">
-                      {puntoSel.items.map((it, i) => (
-                        <li key={`${it.ficha}-${it.n}`}>
-                          <button type="button" onClick={() => setVisor({ fotos: puntoSel.fotos, indice: i })} aria-label={`Ver foto: ${it.codigoFicha} ${it.lesion}${it.texto ? `, ${it.texto}` : ''}`}
-                            className="group block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary rounded-lg">
-                            <span className="relative block aspect-[4/3] overflow-hidden rounded-lg bg-slate-200">
-                              <img src={it.foto.srcPequena} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105 motion-reduce:transition-none" />
-                              <span className="absolute left-1 top-1 rounded bg-white/95 px-1.5 py-0.5 text-[11px] font-black text-slate-900 shadow">{it.codigoFicha}</span>
-                            </span>
-                            <span className="mt-1 block text-xs font-semibold leading-tight text-slate-800">{it.lesion} · {it.componente}</span>
-                            {it.texto && <span className="block text-xs leading-snug text-slate-600 line-clamp-2">{it.texto}</span>}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                    <p className="mt-3 text-xs font-bold uppercase tracking-wide text-slate-500">Fichas completas</p>
-                    <ul className="mt-1 flex flex-col gap-1">
-                      {[...new Set(puntoSel.items.map(it => it.ficha))].map(id => {
-                        const f = lesiones.find(x => x.ficha === id);
-                        if (!f) return null;
-                        return (
-                          <li key={id}>
-                            <button type="button" onClick={() => setVisor({ fotos: f.fotosVisor, indice: 0 })}
-                              className="flex min-h-[44px] w-full items-center gap-2 rounded-lg border border-slate-200 px-2 text-left text-sm hover:border-primary">
-                              <b className="text-slate-900">{f.ficha}</b>
-                              <span className="min-w-0 flex-1 truncate text-slate-700">{f.codigo} {f.lesion} · {f.componente}</span>
-                              <span className="shrink-0 text-xs text-slate-500">{f.fotosVisor.length} fotos</span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </>
-                )}
+                {puntoSel.tipo === 'lesion' && <div className="mt-2">{listaDetalle(puntoSel, true)}</div>}
                 <ul className={`mt-3 grid grid-cols-3 gap-1.5 ${puntoSel.tipo === 'lesion' ? 'hidden' : ''}`}>
                   {puntoSel.fotos.map((f, i) => (
                     <li key={f.src}>
@@ -1165,7 +1293,7 @@ export default function Modelo3DView({ frentes = [] }) {
                   ))}
                 </ul>
                 {puntoSel.tipo !== 'lesion' && <p className="mt-2 text-xs text-slate-500">Toca una foto para verla en grande y leer su descripción.</p>}
-                <div className={`mt-2 grid gap-2 ${(puntoSel.tipo === 'registro' && puedeAbrirFicha()) ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                <div className={`mt-2 grid gap-2 ${puntoSel.tipo === 'lesion' ? 'hidden' : ''} ${(puntoSel.tipo === 'registro' && puedeAbrirFicha()) ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   {puntoSel.tipo === 'registro' && puedeAbrirFicha() && (
                     <button type="button" onClick={() => abrirFicha(puntoSel.ficha)} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><BookOpen size={16} aria-hidden="true" /> Abrir la ficha</button>
                   )}
@@ -1252,7 +1380,21 @@ export default function Modelo3DView({ frentes = [] }) {
         </div>
 
         {/* ---------- Leyenda ---------- */}
-        <aside className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-2 min-h-0 lg:max-h-[76svh]" aria-labelledby="leyenda3d">
+        <aside className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-2 min-h-0 lg:max-h-[76svh]" aria-labelledby={panelLateral ? 'detalle3d' : 'leyenda3d'}>
+          {panelLateral ? (
+            <motion.div key={puntoSel.id} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={t} className="flex min-h-0 flex-col gap-2">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Fichas de lesión · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
+                  <h3 id="detalle3d" className="text-lg font-black leading-tight text-slate-900">{puntoSel.lugar ? `${puntoSel.lugar} y alrededores` : 'Fotos en este punto'}</h3>
+                  <p className="text-sm text-slate-600">{puntoSel.items.length} {puntoSel.items.length === 1 ? 'foto' : 'fotos'}. Cada número está en el modelo donde se tomó la foto.</p>
+                </div>
+                <button type="button" onClick={() => setPuntoSel(null)} aria-label="Cerrar y volver a la lista de daños" className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
+              </div>
+              <div className="min-h-0 overflow-y-auto pr-1">{listaDetalle(puntoSel)}</div>
+              <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar este espacio</button>
+            </motion.div>
+          ) : (<>
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 id="leyenda3d" className="text-lg font-black text-slate-900">¿Qué daños hay?</h3>
@@ -1377,6 +1519,7 @@ export default function Modelo3DView({ frentes = [] }) {
             })}
           </div>
           <p className="mt-auto border-t border-slate-100 pt-2 text-xs text-slate-500">{meta ? `Fuente: ${meta.fuente} y planos de calificación (Revit).` : 'Cargando…'}</p>
+          </>)}
         </aside>
       </div>
       {visor && <FotoLightbox fotos={visor.fotos} indice={visor.indice} onIndice={(i) => setVisor(v => ({ ...v, indice: i }))} onCerrar={() => setVisor(null)} />}
