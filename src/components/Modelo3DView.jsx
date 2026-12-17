@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
 import { DESCRIPCION_AFECTACION, GRUPOS_AFECTACION } from '../data/afectacionesGlosario';
-import { abrirFicha, fotoUrl, puedeAbrirFicha } from '../data/fichas';
+import { abrirFicha, fotoLesionUrl, fotoUrl, puedeAbrirFicha } from '../data/fichas';
 import { frentePhotoList } from '../data/reportsMerge';
 import { textoUbicacion } from '../data/planos';
 import FotoLightbox from './FotoLightbox';
@@ -38,8 +38,18 @@ const unirUrl = (base, archivo) => new URL(archivo, new URL(base, window.locatio
 const m2 = (a) => `${a.toLocaleString('es-CO', { maximumFractionDigits: 1 })} m²`;
 
 // Marca de fotos en el modelo: círculo con una cámara (textura de lienzo, siempre de frente)
-const COLOR_FOTO = { registro: '#1e3a8a', obra: '#047857' };
-function texturaCamara(color) {
+// Componente de una ficha de lesión: estructura (cimentación, columnas, vigas, entrepisos, muros
+// portantes, cubierta) o acabados (pañetes, pisos, cielorrasos, carpinterías…)
+const tipoComponente = (c) => {
+  const t = (c || '').toUpperCase();
+  if (/ACABADO|CIELO|CARPINTER|PISO|PINTURA|ENCHAPE|VENTAN|PUERTA|INSTALAC|EDIFICATORIO|ORNAMENT/.test(t)) return 'acabados';
+  if (/CIMENT|COLUMN|VIGA|ENTREPISO|LOSA|PLACA|MURO|CERCH|ESTRUCT|CUBIERTA|ESCALER|PERFIL|P[ÓO]RTICO/.test(t)) return 'estructura';
+  return 'acabados';
+};
+const FILTROS_COMPONENTE = [['todos', 'Todo'], ['estructura', 'Estructura'], ['acabados', 'Acabados y otros']];
+
+const COLOR_FOTO = { registro: '#1e3a8a', obra: '#047857', lesion: '#be123c' };
+function texturaCamara(color, n = 1) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const x = c.getContext('2d');
@@ -54,6 +64,16 @@ function texturaCamara(color) {
   x.beginPath(); x.arc(64, 68, 14, 0, Math.PI * 2); x.fill();
   x.fillStyle = '#ffffff';
   x.beginPath(); x.arc(64, 68, 7, 0, Math.PI * 2); x.fill();
+  if (n > 1) {
+    // Número de fotos agrupadas en esta marca
+    x.fillStyle = '#ffffff';
+    x.beginPath(); x.arc(98, 28, 26, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#0f172a';
+    x.font = `bold ${n > 9 ? 26 : 32}px system-ui, sans-serif`;
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    x.fillText(String(n), 98, 30);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -135,6 +155,10 @@ export default function Modelo3DView({ frentes = [] }) {
   const [aviso, setAviso] = useState('');
   const [menuCompartir, setMenuCompartir] = useState(false);
   const [fotosData, setFotosData] = useState(null);
+  const [lesionesData, setLesionesData] = useState(null);
+  const [leerMas, setLeerMas] = useState(false);
+  const [filtroComp, setFiltroComp] = useState('todos');
+  const [verTipo, setVerTipo] = useState({ registro: true, lesion: true, obra: true }); // capas de cámaras
   const [verFotos, setVerFotos] = useState(true);
   const [puntoSel, setPuntoSel] = useState(null); // punto de fotos tocado
   const [visor, setVisor] = useState(null); // { fotos, indice }
@@ -148,15 +172,18 @@ export default function Modelo3DView({ frentes = [] }) {
     if (cfg.afectaciones) {
       fetch(cfg.afectaciones).then(r => (r.ok ? r.json() : null)).then(setAfect).catch(() => setAfect(null));
     }
+    if (cfg.lesiones) {
+      fetch(cfg.lesiones).then(r => (r.ok ? r.json() : null)).then(setLesionesData).catch(() => setLesionesData(null));
+    }
     if (cfg.fotos) {
       fetch(cfg.fotos).then(r => (r.ok ? r.json() : null)).then(setFotosData).catch(() => setFotosData(null));
     }
-  }, [cfg.url, cfg.afectaciones, cfg.fotos]);
+  }, [cfg.url, cfg.afectaciones, cfg.fotos, cfg.lesiones]);
 
   // Enlace compartido: ?piso=P1&zona=123
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
-    enlaceInicial.current = { piso: q.get('piso'), zona: q.get('zona'), foto: q.get('foto') };
+    enlaceInicial.current = { piso: q.get('piso'), zona: q.get('zona'), foto: q.get('foto'), lesion: q.get('lesion') };
   }, []);
 
   // ---------- Escena ----------
@@ -394,26 +421,87 @@ export default function Modelo3DView({ frentes = [] }) {
     return lista;
   }, [fotosData, frentes, project]);
 
+  // Fotos de las fichas de lesión (cada una ubicada con las marcas F01… de la planta clave). Para no
+  // saturar se agrupan por espacio: una cámara roja por espacio, junto a la azul de su registro; las
+  // que no caen cerca de ningún espacio (fachadas, patios) se agrupan entre sí a menos de 5 m.
+  const fotosLesion = useMemo(() => {
+    const lista = [];
+    (lesionesData?.fichas || []).forEach(f => {
+      f.fotos.forEach(p => {
+        if (p.x == null || !f.piso) return;
+        lista.push({
+          ficha: f.ficha, n: p.n, codigo: f.codigo.split('/')[0], codigoFicha: f.codigo, lesion: f.lesion, componente: f.componente,
+          comp: tipoComponente(f.componente), piso: f.piso, cota: f.cota, x: p.x, y: p.y, texto: p.texto,
+          foto: {
+            src: fotoLesionUrl(project, f.ficha, p.n), srcPequena: fotoLesionUrl(project, f.ficha, p.n, true),
+            titulo: `${f.ficha} · ${f.codigo} ${f.lesion} · ${f.componente} · F${String(p.n).padStart(2, '0')}`, texto: p.texto,
+          },
+        });
+      });
+    });
+    return lista;
+  }, [lesionesData, project]);
+  const puntosLesion = useMemo(() => {
+    const grupos = [];
+    const espaciosPiso = {};
+    puntosFotos.filter(pt => pt.tipo === 'registro').forEach(pt => { (espaciosPiso[pt.piso] = espaciosPiso[pt.piso] || []).push(pt); });
+    fotosLesion
+      .filter(it => verAfect && !codigosOff.has(it.codigo) && (filtroComp === 'todos' || it.comp === filtroComp))
+      .forEach(it => {
+        let cerca = null;
+        (espaciosPiso[it.piso] || []).forEach(e => {
+          const d = Math.hypot(e.x - it.x, e.y - it.y);
+          if (d < 7 && (!cerca || d < cerca.d)) cerca = { d, e };
+        });
+        if (cerca) {
+          let g = grupos.find(x => x.espacio === cerca.e.id);
+          if (!g) grupos.push(g = { espacio: cerca.e.id, lugar: cerca.e.titulo, piso: it.piso, cota: it.cota, x: cerca.e.x + 1.2, y: cerca.e.y, items: [] });
+          g.items.push(it);
+          return;
+        }
+        const g = grupos.find(x => !x.espacio && x.piso === it.piso && Math.hypot(x.x - it.x, x.y - it.y) < 5);
+        if (g) {
+          g.items.push(it);
+          g.x += (it.x - g.x) / g.items.length;
+          g.y += (it.y - g.y) / g.items.length;
+        } else {
+          grupos.push({ piso: it.piso, cota: it.cota, x: it.x, y: it.y, items: [it] });
+        }
+      });
+    return grupos.map(g => {
+      const codigos = [...new Set(g.items.map(it => it.codigoFicha))];
+      const primero = g.items[0];
+      return {
+        ...g, id: `L-${primero.ficha}-${primero.n}`, tipo: 'lesion', fotos: g.items.map(it => it.foto),
+        titulo: `${g.lugar ? `${g.lugar} · ` : ''}${codigos.length === 1 ? `${primero.codigoFicha} ${primero.lesion}` : `${codigos.length} lesiones`}`,
+        subtitulo: [...new Set(g.items.map(it => it.componente))].join(', '),
+      };
+    });
+  }, [fotosLesion, verAfect, codigosOff, filtroComp, puntosFotos]);
+  const todosPuntos = useMemo(() => [...puntosFotos, ...puntosLesion], [puntosFotos, puntosLesion]);
+
   useEffect(() => {
     const m = motor.current;
     if (!m || !meta) return undefined;
     m.fotos.clear();
     const mats = {};
-    Object.entries(COLOR_FOTO).forEach(([k, c]) => {
-      mats[k] = new THREE.SpriteMaterial({ map: texturaCamara(c), sizeAttenuation: false, depthTest: false, transparent: true });
-    });
-    puntosFotos.forEach(pt => {
+    const material = (tipo, n) => {
+      const k = `${tipo}-${n > 1 ? n : 1}`;
+      if (!mats[k]) mats[k] = new THREE.SpriteMaterial({ map: texturaCamara(COLOR_FOTO[tipo], n), sizeAttenuation: false, depthTest: false, transparent: true });
+      return mats[k];
+    };
+    todosPuntos.forEach(pt => {
       const piso = meta.pisos.find(p => p.id === pt.piso);
       if (!piso) return;
-      const sp = new THREE.Sprite(mats[pt.tipo]);
-      sp.position.set(pt.x, pt.y, (pt.cota ?? nivelDe(meta, piso)) + 1.4);
+      const sp = new THREE.Sprite(material(pt.tipo, pt.tipo === 'lesion' ? pt.items.length : 1));
+      sp.position.set(pt.x, pt.y, (pt.cota ?? nivelDe(meta, piso)) + (pt.tipo === 'lesion' ? 2.2 : 1.4));
       sp.scale.set(0.045, 0.045, 1);
       sp.renderOrder = 5;
       sp.userData = { punto: pt };
       m.fotos.add(sp);
     });
     return () => Object.values(mats).forEach(x => { x.map?.dispose(); x.dispose(); });
-  }, [puntosFotos, meta, progreso.total]);
+  }, [todosPuntos, meta, progreso.total]);
 
   // ---------- Visibilidad por piso, corte, filtros y resaltado ----------
   useEffect(() => {
@@ -446,11 +534,11 @@ export default function Modelo3DView({ frentes = [] }) {
     // Fotos: solo las del piso elegido (con todo el edificio serían demasiadas marcas)
     m.fotos.children.forEach(o => {
       const pt = o.userData.punto;
-      o.visible = verFotos && pisoSel !== 'TODOS' && pt.piso === pisoSel;
+      o.visible = verFotos && verTipo[pt.tipo] !== false && pisoSel !== 'TODOS' && pt.piso === pisoSel;
       const k = puntoSel?.id === pt.id ? 0.065 : 0.045;
       o.scale.set(k, k, 1);
     });
-  }, [pisoSel, corte, verAfect, codigosOff, meta, progreso.cargados, afect, seleccion, hover, verFotos, puntoSel, puntosFotos]);
+  }, [pisoSel, corte, verAfect, codigosOff, meta, progreso.cargados, afect, seleccion, hover, verFotos, puntoSel, todosPuntos, filtroComp, verTipo]);
 
   // ---------- Cámara ----------
   const volarA = useCallback((pos, target, dur = 700) => {
@@ -542,8 +630,9 @@ export default function Modelo3DView({ frentes = [] }) {
     const e = enlaceInicial.current;
     if (!e || !meta || !afect || !motor.current) return;
     if (e.foto && cfg.fotos && !fotosData) return; // esperar las fotos
+    if (e.lesion && cfg.lesiones && !lesionesData) return;
     enlaceInicial.current = null;
-    const pf = e.foto ? puntosFotos.find(x => x.ficha === e.foto) : null;
+    const pf = e.foto ? puntosFotos.find(x => x.ficha === e.foto) : e.lesion ? puntosLesion.find(x => x.items.some(it => `${it.ficha}-${it.n}` === e.lesion)) : null;
     if (pf) {
       setPisoSel(pf.piso);
       setCorte(true);
@@ -564,7 +653,7 @@ export default function Modelo3DView({ frentes = [] }) {
     } else if (e.piso) {
       setTimeout(() => irA('piso', e.piso), 300);
     }
-  }, [meta, afect, progreso.total, verZona, irA, fotosData, puntosFotos, cfg.fotos]);
+  }, [meta, afect, progreso.total, verZona, irA, fotosData, puntosFotos, cfg.fotos, lesionesData, puntosLesion, cfg.lesiones]);
 
   useEffect(() => {
     const m = motor.current;
@@ -667,13 +756,15 @@ export default function Modelo3DView({ frentes = [] }) {
     const p = new URLSearchParams(window.location.search).get('p') || project?.id;
     if (p) u.searchParams.set('p', p);
     u.searchParams.set('view', 'modelo3d');
-    if (puntoSel?.ficha) u.searchParams.set('foto', puntoSel.ficha);
+    if (puntoSel?.tipo === 'lesion') u.searchParams.set('lesion', `${puntoSel.items[0].ficha}-${puntoSel.items[0].n}`);
+    else if (puntoSel?.ficha) u.searchParams.set('foto', puntoSel.ficha);
     else if (seleccion) u.searchParams.set('zona', String(seleccion.idx));
     else if (pisoSel !== 'TODOS') u.searchParams.set('piso', pisoSel);
     return u.toString();
   };
   const textoCompartir = () => {
     const nombre = meta?.pisos.find(p => p.id === pisoSel)?.nombre;
+    if (puntoSel?.tipo === 'lesion') return `${puntoSel.titulo} — ${meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre || ''} (fichas ${[...new Set(puntoSel.items.map(it => it.ficha))].join(', ')})`;
     if (puntoSel) return `Fotos del sitio · ${puntoSel.titulo}${puntoSel.subtitulo ? ` (${puntoSel.subtitulo})` : ''} — ${meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre || ''}`;
     if (seleccion) {
       const l = infoCodigo(seleccion.zona.codigo);
@@ -733,6 +824,18 @@ export default function Modelo3DView({ frentes = [] }) {
     setVerPista(false);
     try { localStorage.setItem('modelo3d_pista_vista', '1'); } catch { /* sin almacenamiento */ }
   };
+
+  // Fichas de calificación de lesiones (hojas de Revit con fotos, descripción y causa), por piso y código
+  const lesiones = useMemo(() => (lesionesData?.fichas || []).map(f => ({
+    ...f,
+    fotosVisor: f.fotos.map(p => ({
+      src: fotoLesionUrl(project, f.ficha, p.n), srcPequena: fotoLesionUrl(project, f.ficha, p.n, true),
+      titulo: `${f.ficha} · ${f.codigo} ${f.lesion} · ${f.nivel}`, texto: p.texto,
+    })),
+  })), [lesionesData, project]);
+  const lesionesDe = useCallback((piso, codigo) => lesiones.filter(f => f.codigo.split('/').includes(codigo) && (!piso || piso === 'TODOS' || f.piso === piso)
+    && (filtroComp === 'todos' || tipoComponente(f.componente) === filtroComp)), [lesiones, filtroComp]);
+  useEffect(() => { setLeerMas(false); }, [seleccion?.idx]);
 
   // Fotos del sitio más cercanas a la zona tocada
   const fotosDeZona = useMemo(() => {
@@ -941,7 +1044,7 @@ export default function Modelo3DView({ frentes = [] }) {
             {seleccion && sl && (
               <motion.section key={seleccion.idx} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={t}
                 aria-label="Afectación seleccionada"
-                className="absolute bottom-2 left-2 right-2 z-30 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-2xl sm:left-[68px] sm:right-auto sm:w-[360px]">
+                className="absolute bottom-2 left-2 right-2 z-30 max-h-[calc(100%-5rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-2xl sm:left-[68px] sm:right-auto sm:w-[360px]">
                 <div className="flex items-start gap-3">
                   <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ring-1 ring-black/10" style={{ background: sl.color }}>
                     <IconoSel size={20} aria-hidden="true" className="drop-shadow" />
@@ -957,6 +1060,29 @@ export default function Modelo3DView({ frentes = [] }) {
                   <div className="rounded-lg bg-slate-50 px-3 py-2"><dt className="text-xs text-slate-500">Dónde</dt><dd className="font-bold text-slate-900">{seleccion.piso}</dd></div>
                   {seleccion.zona.area > 0 && <div className="rounded-lg bg-slate-50 px-3 py-2"><dt className="text-xs text-slate-500">Área de la zona</dt><dd className="font-bold text-slate-900 tabular-nums">{m2(seleccion.zona.area)}</dd></div>}
                 </dl>
+                {lesionesDe(seleccion.zona.piso, sl.codigo).map(f => (
+                  <div key={f.ficha} className="mt-3 rounded-xl border border-slate-200 p-2.5">
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Ficha de lesión {f.ficha}{f.componente ? ` · ${f.componente}` : ''}</p>
+                    {f.descripcion && <p className={`mt-1 text-sm leading-snug text-slate-700 ${leerMas ? '' : 'line-clamp-3'}`}>{f.descripcion}</p>}
+                    {leerMas && f.causa && <p className="mt-1.5 text-sm leading-snug text-slate-700"><b>Posible causa:</b> {f.causa}</p>}
+                    {leerMas && f.espacios?.length > 0 && <p className="mt-1.5 text-sm text-slate-700"><b>Espacios afectados:</b> {f.espacios.join(', ')}</p>}
+                    {(f.descripcion?.length > 160 || f.causa || f.espacios?.length) && (
+                      <button type="button" onClick={() => setLeerMas(v => !v)} className="mt-1 min-h-[36px] text-sm font-semibold text-primary underline-offset-2 hover:underline">{leerMas ? 'Ver menos' : 'Leer causa y espacios'}</button>
+                    )}
+                    {f.fotosVisor.length > 0 && (
+                      <ul className="mt-1.5 grid grid-cols-3 gap-1.5">
+                        {f.fotosVisor.map((ft, i) => (
+                          <li key={ft.src}>
+                            <button type="button" onClick={() => setVisor({ fotos: f.fotosVisor, indice: i })} aria-label={`Ver foto ${i + 1} de la ficha ${f.ficha}${ft.texto ? `: ${ft.texto}` : ''}`}
+                              className="group block aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary">
+                              <img src={ft.srcPequena} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105 motion-reduce:transition-none" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
                 {fotosDeZona && (
                   <button type="button" onClick={() => abrirPuntoFotos(fotosDeZona)}
                     className="mt-2 flex min-h-[48px] w-full items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-2 text-left hover:border-primary">
@@ -985,13 +1111,49 @@ export default function Modelo3DView({ frentes = [] }) {
                     <Camera size={20} aria-hidden="true" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{puntoSel.tipo === 'obra' ? 'Fotos de obra' : 'Registro fotográfico'} · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{puntoSel.tipo === 'obra' ? 'Fotos de obra' : puntoSel.tipo === 'lesion' ? `Fichas de lesión · ${puntoSel.items.length} ${puntoSel.items.length === 1 ? 'foto' : 'fotos'} en este punto` : 'Registro fotográfico'} · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
                     <h3 className="text-lg font-black leading-tight text-slate-900">{puntoSel.titulo}</h3>
-                    {puntoSel.subtitulo && puntoSel.tipo === 'registro' && <p className="text-sm text-slate-600">{puntoSel.subtitulo}</p>}
+                    {puntoSel.subtitulo && puntoSel.tipo !== 'obra' && <p className="text-sm text-slate-600">{puntoSel.subtitulo}</p>}
                   </div>
                   <button type="button" onClick={() => setPuntoSel(null)} aria-label="Cerrar" className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
                 </div>
-                <ul className="mt-3 grid grid-cols-3 gap-1.5">
+                {puntoSel.tipo === 'lesion' && (
+                  <>
+                    <ul className="mt-3 grid grid-cols-2 gap-2">
+                      {puntoSel.items.map((it, i) => (
+                        <li key={`${it.ficha}-${it.n}`}>
+                          <button type="button" onClick={() => setVisor({ fotos: puntoSel.fotos, indice: i })} aria-label={`Ver foto: ${it.codigoFicha} ${it.lesion}${it.texto ? `, ${it.texto}` : ''}`}
+                            className="group block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary rounded-lg">
+                            <span className="relative block aspect-[4/3] overflow-hidden rounded-lg bg-slate-200">
+                              <img src={it.foto.srcPequena} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105 motion-reduce:transition-none" />
+                              <span className="absolute left-1 top-1 rounded bg-white/95 px-1.5 py-0.5 text-[11px] font-black text-slate-900 shadow">{it.codigoFicha}</span>
+                            </span>
+                            <span className="mt-1 block text-xs font-semibold leading-tight text-slate-800">{it.lesion} · {it.componente}</span>
+                            {it.texto && <span className="block text-xs leading-snug text-slate-600 line-clamp-2">{it.texto}</span>}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-3 text-xs font-bold uppercase tracking-wide text-slate-500">Fichas completas</p>
+                    <ul className="mt-1 flex flex-col gap-1">
+                      {[...new Set(puntoSel.items.map(it => it.ficha))].map(id => {
+                        const f = lesiones.find(x => x.ficha === id);
+                        if (!f) return null;
+                        return (
+                          <li key={id}>
+                            <button type="button" onClick={() => setVisor({ fotos: f.fotosVisor, indice: 0 })}
+                              className="flex min-h-[44px] w-full items-center gap-2 rounded-lg border border-slate-200 px-2 text-left text-sm hover:border-primary">
+                              <b className="text-slate-900">{f.ficha}</b>
+                              <span className="min-w-0 flex-1 truncate text-slate-700">{f.codigo} {f.lesion} · {f.componente}</span>
+                              <span className="shrink-0 text-xs text-slate-500">{f.fotosVisor.length} fotos</span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                )}
+                <ul className={`mt-3 grid grid-cols-3 gap-1.5 ${puntoSel.tipo === 'lesion' ? 'hidden' : ''}`}>
                   {puntoSel.fotos.map((f, i) => (
                     <li key={f.src}>
                       <button type="button" onClick={() => setVisor({ fotos: puntoSel.fotos, indice: i })} aria-label={`Ver foto ${i + 1} de ${puntoSel.fotos.length}${f.texto ? `: ${f.texto}` : ''}`}
@@ -1002,9 +1164,9 @@ export default function Modelo3DView({ frentes = [] }) {
                     </li>
                   ))}
                 </ul>
-                <p className="mt-2 text-xs text-slate-500">Toca una foto para verla en grande y leer su descripción.</p>
-                <div className={`mt-2 grid gap-2 ${puntoSel.ficha && puedeAbrirFicha() ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                  {puntoSel.ficha && puedeAbrirFicha() && (
+                {puntoSel.tipo !== 'lesion' && <p className="mt-2 text-xs text-slate-500">Toca una foto para verla en grande y leer su descripción.</p>}
+                <div className={`mt-2 grid gap-2 ${(puntoSel.tipo === 'registro' && puedeAbrirFicha()) ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {puntoSel.tipo === 'registro' && puedeAbrirFicha() && (
                     <button type="button" onClick={() => abrirFicha(puntoSel.ficha)} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><BookOpen size={16} aria-hidden="true" /> Abrir la ficha</button>
                   )}
                   <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-2 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar</button>
@@ -1072,7 +1234,7 @@ export default function Modelo3DView({ frentes = [] }) {
                       [RotateCw, 'Girar', 'Da la vuelta al edificio de a poco.'],
                       [House, 'Inicio', 'Vuelve a la vista inicial.'],
                       [Navigation2, 'Brújula', 'La flecha roja apunta al norte; tócala para poner el norte arriba.'],
-                      [Camera, 'Fotos', 'Las cámaras azules son el registro fotográfico de cada espacio y las verdes, fotos de obra. Tócalas para ver las fotos.'],
+                      [Camera, 'Fotos', 'Cámaras azules: registro fotográfico de cada espacio. Rojas: fotos de las fichas de lesión, donde se tomó cada una. Verdes: fotos de obra. Tócalas para ver las fotos.'],
                       [Share2, 'Compartir', 'Envía una imagen y un enlace que abre esta misma vista.'],
                     ].map(([I, n, d]) => (
                       <li key={n} className="flex items-start gap-3">
@@ -1101,6 +1263,17 @@ export default function Modelo3DView({ frentes = [] }) {
               {verAfect ? <Eye size={16} aria-hidden="true" /> : <EyeOff size={16} aria-hidden="true" />} {verAfect ? 'Ocultar todo' : 'Mostrar todo'}
             </button>
           </div>
+          {lesiones.length > 0 && (
+            <div role="group" aria-label="Componente de las fichas de lesión" className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-bold text-slate-500">Fichas de lesión:</span>
+              {FILTROS_COMPONENTE.map(([id, txt]) => (
+                <button key={id} type="button" onClick={() => { setFiltroComp(id); setPuntoSel(null); }} aria-pressed={filtroComp === id}
+                  className={`min-h-[44px] rounded-full border px-3 text-sm font-semibold ${filtroComp === id ? 'border-primary bg-primary text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-primary'}`}>
+                  {txt}
+                </button>
+              ))}
+            </div>
+          )}
           {puntosFotos.length > 0 && (() => {
             const enPiso = puntosFotos.filter(pt => pt.piso === pisoSel);
             const nFotos = enPiso.reduce((a, pt) => a + pt.fotos.length, 0);
@@ -1119,11 +1292,22 @@ export default function Modelo3DView({ frentes = [] }) {
                     {verFotos ? <Eye size={18} aria-hidden="true" /> : <EyeOff size={18} aria-hidden="true" />}
                   </button>
                 </div>
-                {pisoSel !== 'TODOS' && enPiso.length > 0 && (
-                  <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
-                    <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: COLOR_FOTO.registro }} aria-hidden="true" /> Registro de cada espacio</span>
-                    {enPiso.some(pt => pt.tipo === 'obra') && <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: COLOR_FOTO.obra }} aria-hidden="true" /> Fotos de obra</span>}
-                  </p>
+                {pisoSel !== 'TODOS' && (
+                  <div className="mt-1.5 flex flex-col gap-1" role="group" aria-label="Qué cámaras mostrar">
+                    {[
+                      ['registro', 'Registro de cada espacio', enPiso.length],
+                      ['lesion', 'Fotos de las fichas de lesión', puntosLesion.filter(pt => pt.piso === pisoSel).reduce((a, pt) => a + pt.items.length, 0)],
+                      ['obra', 'Fotos de obra', puntosFotos.filter(pt => pt.tipo === 'obra' && pt.piso === pisoSel).reduce((a, pt) => a + pt.fotos.length, 0)],
+                    ].filter(([, , n]) => n > 0).map(([tipo, txt, n]) => (
+                      <button key={tipo} type="button" onClick={() => { setVerTipo(v => ({ ...v, [tipo]: !v[tipo] })); setPuntoSel(null); }} aria-pressed={verTipo[tipo]}
+                        className={`flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-white ${verTipo[tipo] ? 'text-slate-800' : 'text-slate-400'}`}>
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white" style={{ background: verTipo[tipo] ? COLOR_FOTO[tipo] : '#94a3b8' }}><Camera size={13} aria-hidden="true" /></span>
+                        <span className="flex-1 leading-tight">{txt}</span>
+                        <span className="text-xs tabular-nums text-slate-500">{n}</span>
+                        {verTipo[tipo] ? <Eye size={16} aria-hidden="true" className="text-slate-500" /> : <EyeOff size={16} aria-hidden="true" />}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </section>
             );
@@ -1168,6 +1352,19 @@ export default function Modelo3DView({ frentes = [] }) {
                               <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={t}
                                 className="px-3 text-sm leading-snug text-slate-700">
                                 <span className="block pb-2">{DESCRIPCION_AFECTACION[l.codigo] || 'Afectación marcada en los planos de calificación.'}</span>
+                                {(() => {
+                                  const fl = lesionesDe(pisoSel, l.codigo);
+                                  const fotos = fl.flatMap(f => f.fotosVisor);
+                                  if (!fotos.length) return null;
+                                  return (
+                                    <button type="button" onClick={() => setVisor({ fotos, indice: 0 })}
+                                      className="mb-2 flex min-h-[44px] w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 text-left hover:border-primary">
+                                      <img src={fotos[0].srcPequena} alt="" loading="lazy" className="h-9 w-12 shrink-0 rounded object-cover bg-slate-200" />
+                                      <span className="flex-1 text-sm"><b className="text-slate-900">Ver {fotos.length} fotos</b> <span className="text-slate-600">de {fl.length === 1 ? `la ficha ${fl[0].ficha}` : `${fl.length} fichas`}</span></span>
+                                      <Camera size={16} aria-hidden="true" className="text-slate-500" />
+                                    </button>
+                                  );
+                                })()}
                               </motion.p>
                             )}
                           </AnimatePresence>

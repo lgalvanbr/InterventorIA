@@ -36,10 +36,13 @@ export function useFichas() {
 export const tieneFichas = (project) => !!project?.fichas?.datos;
 
 const base = (project) => {
-  const b = project?.fichas?.imagenes || '';
+  // VITE_FICHAS_IMAGENES permite probar en local con las imágenes servidas desde epal-fichas/app
+  const b = import.meta.env.VITE_FICHAS_IMAGENES || project?.fichas?.imagenes || '';
   return b && !b.endsWith('/') ? `${b}/` : b;
 };
 export const fotoUrl = (project, ficha, n, pequena = false) => `${base(project)}photos/${pequena ? 'sm/' : ''}${ficha}_${n}.webp`;
+// Fotos de las fichas de calificación de lesiones (EPAL-CRL-PLA-PTG-001), extraídas con scripts/proyectos/pedroa_lesiones.py
+export const fotoLesionUrl = (project, ficha, n, pequena = false) => `${base(project)}photos/lesion/${pequena ? 'sm/' : ''}${ficha}_${n}.webp`;
 export const laminaUrl = (project, ficha) => `${base(project)}pages/${ficha}.jpg`;
 
 // Colores de los estados (paleta Okabe-Ito: distinguibles con daltonismo); el texto va en gris

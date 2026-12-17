@@ -145,6 +145,8 @@ export const PEDROA_CONFIG = {
     afectaciones: '/proyectos/pedroa/modelo3d/afectaciones.json',
     // Fotos del registro fotográfico ubicadas en los IfcSpace (scripts/proyectos/pedroa_fotos3d.py)
     fotos: '/proyectos/pedroa/modelo3d/fotos.json',
+    // Fichas de calificación de lesiones (hojas de Revit con fotos, descripción y causa; scripts/proyectos/pedroa_lesiones.py)
+    lesiones: '/proyectos/pedroa/modelo3d/lesiones.json',
     trimbleUrl: 'https://web.connect.trimble.com/projects/8vqTrvAIcsc/viewer/3d/?modelId=6-PylRFdaAA',
     // El IFC viene en coordenadas del sitio (eje X a -31,52°, IFCAXIS2PLACEMENT3D #86); se gira para alinearlo con los planos
     giroGrados: 31.52
