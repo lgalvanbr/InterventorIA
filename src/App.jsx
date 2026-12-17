@@ -756,7 +756,7 @@ export default function App() {
         )}
 
         {view === 'modelo3d' && (
-          <Modelo3DView />
+          <Modelo3DView frentes={projects} />
         )}
 
         {view === 'trimble' && (
