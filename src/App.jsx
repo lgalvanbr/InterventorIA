@@ -219,7 +219,7 @@ export default function App() {
       })
     );
     const viewParam = new URLSearchParams(window.location.search);
-    const isReadOnlyView = ['contractor', 'landing', 'dashboard', 'landing-only', 'map', 'map-only', 'modelo3d'].includes(viewParam.get('mode') || viewParam.get('view') || viewParam.get('share') || '');
+    const isReadOnlyView = ['contractor', 'landing', 'dashboard', 'landing-only', 'map', 'map-only', 'modelo3d', 'vista3d'].includes(viewParam.get('mode') || viewParam.get('view') || viewParam.get('share') || '');
     try {
       localStorage.setItem(storageKey('geo_interventoria_projects_v7'), JSON.stringify(loadedProjects));
     } catch { /* sin almacenamiento */ }
@@ -323,9 +323,13 @@ export default function App() {
     } else if (modeParam === 'map' || modeParam === 'map-only') {
       setView('map-only');
     } else if (modeParam === 'modelo3d') {
-      // Enlace compartido desde el visor 3D: abre el modelo en solo lectura
+      // Visor 3D dentro de la aplicación, en solo lectura
       setIsContractorMode(true);
       setView('modelo3d');
+    } else if (modeParam === 'vista3d') {
+      // Enlace compartido desde el visor 3D: solo el visor, a pantalla completa y sin el menú
+      setIsContractorMode(true);
+      setView('vista3d');
     }
   }, []);
 
@@ -541,7 +545,7 @@ export default function App() {
   // Abrir una ficha fotográfica desde los planos u otras vistas (no en los modos restringidos)
   const [fichaPedida, setFichaPedida] = useState(null);
   useEffect(() => {
-    if (isInspectorMode || isLandingOnlyMode || view === 'map-only' || !tieneFichas(projectConfig)) return undefined;
+    if (isInspectorMode || isLandingOnlyMode || view === 'map-only' || view === 'vista3d' || !tieneFichas(projectConfig)) return undefined;
     return registrarAbrirFicha((id) => {
       setFichaPedida(id);
       setView('fichas');
@@ -603,7 +607,7 @@ export default function App() {
   return (
     <div className="flex min-h-screen bg-[#f7f9fb] text-on-surface">
       {/* Sidebar Navigation */}
-      {!isInspectorMode && !isLandingOnlyMode && view !== 'map-only' && (
+      {!isInspectorMode && !isLandingOnlyMode && view !== 'map-only' && view !== 'vista3d' && (
         <Sidebar 
           currentView={view} 
           onViewChange={handleViewChange} 
@@ -618,7 +622,7 @@ export default function App() {
       )}
 
       {/* Main Content routing with dynamic padding-left for sidebar offset */}
-      <div className={`flex-1 transition-all duration-300 min-w-0 ${(isInspectorMode || isLandingOnlyMode || view === 'map-only') ? 'pl-0' : (isSidebarHovered ? 'md:pl-64 pl-0' : 'md:pl-16 pl-0')}`}>
+      <div className={`flex-1 transition-all duration-300 min-w-0 ${(isInspectorMode || isLandingOnlyMode || view === 'map-only' || view === 'vista3d') ? 'pl-0' : (isSidebarHovered ? 'md:pl-64 pl-0' : 'md:pl-16 pl-0')}`}>
         {syncError && (
           <div role="alert" className="sticky top-0 z-50 flex items-start gap-2 bg-red-50 border-b border-red-200 px-4 py-2.5 text-xs font-semibold text-red-700">
             <span className="material-symbols-outlined text-base">cloud_off</span>
@@ -666,7 +670,7 @@ export default function App() {
         )}
 
         {/* Mobile Header Bar */}
-        {!isInspectorMode && !isLandingOnlyMode && view !== 'map-only' && (
+        {!isInspectorMode && !isLandingOnlyMode && view !== 'map-only' && view !== 'vista3d' && (
           <header className="flex items-center gap-3 bg-white border-b border-slate-200 px-4 py-3 md:hidden sticky top-0 z-30 shadow-xs">
             <button 
               onClick={() => setIsMobileSidebarOpen(true)}
@@ -757,6 +761,10 @@ export default function App() {
 
         {view === 'modelo3d' && (
           <Modelo3DView frentes={projects} />
+        )}
+
+        {view === 'vista3d' && (
+          <Modelo3DView frentes={projects} solo />
         )}
 
         {view === 'trimble' && (
