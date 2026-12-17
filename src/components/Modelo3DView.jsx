@@ -3,10 +3,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useDragControls, useReducedMotion } from 'framer-motion';
 import {
   ArrowBigDown, ArrowBigUp, BookOpen, Building2, Camera, Check, ChevronDown, CircleHelp, Download, Droplets, ExternalLink, Eye, EyeOff,
-  FlaskConical, Footprints, Hammer, HardHat, House, Leaf, Link2, Loader2, Map as MapIcon, Maximize2, Minimize2,
+  FlaskConical, Footprints, Hammer, HardHat, House, Layers, Leaf, Link2, Loader2, Map as MapIcon, Maximize2, Minimize2,
   Navigation2, RotateCcw, RotateCw, Rotate3d, Scissors, Share2, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
@@ -266,7 +266,8 @@ function Herramienta({ icono: Icono, texto, pista, activo = false, deshabilitado
   );
 }
 
-export default function Modelo3DView({ frentes = [] }) {
+// solo: vista independiente para compartir (sin el menú de la aplicación), a pantalla completa
+export default function Modelo3DView({ frentes = [], solo = false }) {
   const project = useProject();
   const cfg = project?.modelo3d || {};
   const reducir = useReducedMotion();
@@ -306,6 +307,11 @@ export default function Modelo3DView({ frentes = [] }) {
   const [verFotos, setVerFotos] = useState(true);
   const [puntoSel, setPuntoSel] = useState(null); // punto de fotos tocado
   const [visor, setVisor] = useState(null); // { fotos, indice }
+  const [verLeyenda, setVerLeyenda] = useState(false); // celular: lista de daños como hoja inferior
+  const [hojaMin, setHojaMin] = useState(false); // celular: hoja de detalle minimizada para ver el modelo
+  const [pisosAbiertos, setPisosAbiertos] = useState(false); // celular: selector de pisos desplegado
+  const arrastre = useDragControls();
+  const arrastrando = useRef(false);
   const [verPista, setVerPista] = useState(() => { try { return localStorage.getItem('modelo3d_pista_vista') !== '1'; } catch { return true; } });
 
   // ---------- Datos ----------
@@ -327,7 +333,7 @@ export default function Modelo3DView({ frentes = [] }) {
   // Enlace compartido: ?piso=P1&zona=123
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
-    enlaceInicial.current = { piso: q.get('piso'), zona: q.get('zona'), foto: q.get('foto'), lesion: q.get('lesion') };
+    enlaceInicial.current = { piso: q.get('piso'), zona: q.get('zona'), foto: q.get('foto'), lesion: q.get('lesion'), cam: q.get('cam'), capa: q.get('capa') };
   }, []);
 
   // ---------- Escena ----------
@@ -682,8 +688,12 @@ export default function Modelo3DView({ frentes = [] }) {
     return grupos.map(g => {
       const codigos = [...new Set(g.items.map(it => it.codigoFicha))];
       const primero = g.items[0];
+      // Sin un espacio a menos de 7 m (cubiertas, patios): se nombra por el espacio más cercano
+      let cercano = null;
+      if (!g.lugar) (espaciosPiso[g.piso] || []).forEach(e => { const d = Math.hypot(e.x - g.x, e.y - g.y); if (!cercano || d < cercano.d) cercano = { d, e }; });
       return {
         ...g, id: `L-${primero.ficha}-${primero.n}`, tipo: 'lesion', fotos: g.items.map(it => it.foto),
+        cerca: cercano ? cercano.e.titulo : null,
         titulo: `${g.lugar ? `${g.lugar} · ` : ''}${codigos.length === 1 ? `${primero.codigoFicha} ${primero.lesion}` : `${codigos.length} lesiones`}`,
         subtitulo: [...new Set(g.items.map(it => it.componente))].join(', '),
       };
@@ -784,7 +794,7 @@ export default function Modelo3DView({ frentes = [] }) {
     if (!esAncho) {
       // En el celular la tira de fotos tapa la mitad de abajo: se mira un punto más cerca para que
       // el espacio quede en la mitad de arriba
-      const f = c.clone().sub(pos).setY(0).normalize().multiplyScalar(r * 0.35);
+      const f = c.clone().sub(pos).setY(0).normalize().multiplyScalar(r * 0.18);
       pos.sub(f);
       c.sub(f);
     }
@@ -928,9 +938,15 @@ export default function Modelo3DView({ frentes = [] }) {
   useEffect(() => {
     const e = enlaceInicial.current;
     if (!e || !meta || !afect || !motor.current) return;
-    if (e.foto && cfg.fotos && !fotosData) return; // esperar las fotos
+    if ((e.foto || e.lesion) && cfg.fotos && !fotosData) return; // esperar las fotos (las de lesión se agrupan por espacio con ellas)
     if (e.lesion && cfg.lesiones && !lesionesData) return;
     enlaceInicial.current = null;
+    if (e.capa === 'techo') setCapaVista('techo');
+    // La cámara exacta de quien compartió: se aplica después de los vuelos automáticos
+    const cam = (e.cam || '').split(',').map(Number);
+    if (cam.length === 6 && cam.every(Number.isFinite)) {
+      setTimeout(() => volarA(new THREE.Vector3(cam[0], cam[1], cam[2]), new THREE.Vector3(cam[3], cam[4], cam[5]), 700), 450);
+    }
     const pf = e.foto ? puntosFotos.find(x => x.ficha === e.foto) : e.lesion ? puntosLesion.find(x => x.items.some(it => `${it.ficha}-${it.n}` === e.lesion)) : null;
     if (pf) {
       setPisoSel(pf.piso);
@@ -952,7 +968,7 @@ export default function Modelo3DView({ frentes = [] }) {
     } else if (e.piso) {
       setTimeout(() => irA('piso', e.piso), 300);
     }
-  }, [meta, afect, progreso.total, verZona, irA, fotosData, puntosFotos, cfg.fotos, lesionesData, puntosLesion, cfg.lesiones]);
+  }, [meta, afect, progreso.total, verZona, irA, volarA, fotosData, puntosFotos, cfg.fotos, lesionesData, puntosLesion, cfg.lesiones]);
 
   useEffect(() => {
     const m = motor.current;
@@ -1052,13 +1068,20 @@ export default function Modelo3DView({ frentes = [] }) {
       if (visor) return; // lo cierra el visor de fotos
       if (ayuda) setAyuda(false);
       else if (menuCompartir) setMenuCompartir(false);
+      else if (pisosAbiertos) setPisosAbiertos(false);
+      else if (verLeyenda) setVerLeyenda(false);
       else if (puntoSel) setPuntoSel(null);
       else if (seleccion) setSeleccion(null);
       else if (pantallaCompleta) setPantallaCompleta(false);
     };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  }, [ayuda, menuCompartir, seleccion, pantallaCompleta, puntoSel, visor]);
+  }, [ayuda, menuCompartir, seleccion, pantallaCompleta, puntoSel, visor, pisosAbiertos, verLeyenda]);
+  // Cada detalle nuevo se abre completo; abrir un detalle cierra la lista de daños del celular
+  useEffect(() => {
+    setHojaMin(false);
+    if (puntoSel || seleccion) setVerLeyenda(false);
+  }, [puntoSel?.id, seleccion?.idx]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!pantallaCompleta) return undefined;
     const prev = document.body.style.overflow;
@@ -1077,12 +1100,20 @@ export default function Modelo3DView({ frentes = [] }) {
     const u = new URL(window.location.origin + window.location.pathname);
     const p = new URLSearchParams(window.location.search).get('p') || project?.id;
     if (p) u.searchParams.set('p', p);
-    u.searchParams.set('view', 'modelo3d');
+    u.searchParams.set('view', 'vista3d');
     if (puntoSel?.tipo === 'lesion') u.searchParams.set('lesion', `${puntoSel.items[0].ficha}-${puntoSel.items[0].n}`);
     else if (puntoSel?.ficha) u.searchParams.set('foto', puntoSel.ficha);
     else if (seleccion) u.searchParams.set('zona', String(seleccion.idx));
     else if (pisoSel !== 'TODOS') u.searchParams.set('piso', pisoSel);
-    return u.toString();
+    if (capaVista === 'techo') u.searchParams.set('capa', 'techo');
+    const m = motor.current;
+    if (m && modo !== 'recorrido') {
+      const r = (v) => Math.round(v * 10) / 10;
+      const p = m.camera.position;
+      const tg = m.controls.target;
+      u.searchParams.set('cam', [p.x, p.y, p.z, tg.x, tg.y, tg.z].map(r).join(','));
+    }
+    return u.toString().replace(/%2C/g, ',');
   };
   const textoCompartir = () => {
     const nombre = meta?.pisos.find(p => p.id === pisoSel)?.nombre;
@@ -1273,373 +1304,20 @@ export default function Modelo3DView({ frentes = [] }) {
   );
   const panelLateral = esAncho && puntoSel?.tipo === 'lesion';
 
-  if (!cfg.url) return <div className="p-6 text-slate-600">Este proyecto no tiene modelo 3D.</div>;
-
-  const cargando = progreso.total > 0 && progreso.cargados < progreso.total;
-  const pisosBoton = (meta?.pisos || []).filter(p => p.id !== 'OTROS').slice().reverse();
-  const pisoNombre = pisoSel === 'TODOS' ? 'Todo el edificio' : meta?.pisos.find(p => p.id === pisoSel)?.nombre;
-  const hl = hover ? infoCodigo(hover) : null;
-  const sl = seleccion ? infoCodigo(seleccion.zona.codigo) : null;
-  const IconoSel = sl ? ICONO_GRUPO[sl.grupo] || Droplets : null;
-  const t = reducir ? { duration: 0 } : RESORTE;
-  const pad = (codigo) => ({
-    onPointerDown: (e) => { e.preventDefault(); motor.current?.teclas.add(codigo); },
-    onPointerUp: () => motor.current?.teclas.delete(codigo),
-    onPointerLeave: () => motor.current?.teclas.delete(codigo),
-    onPointerCancel: () => motor.current?.teclas.delete(codigo),
-    onContextMenu: (e) => e.preventDefault(),
-  });
-  const barra = 'rounded-xl border border-slate-200 bg-white/95 shadow-md backdrop-blur';
-
-  return (
-    <div className="flex-1 p-3 md:p-6 flex flex-col gap-3 max-w-[1600px] mx-auto w-full">
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="text-xl md:text-2xl font-black font-headline tracking-tight text-slate-900">Modelo 3D y afectaciones</h2>
-          <p className="text-sm md:text-base text-slate-600">
-            Elige un piso, gira el edificio y toca una mancha de color para saber qué daño es.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-white shadow-sm hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-            <Share2 size={18} aria-hidden="true" /> Compartir
-          </button>
-          {cfg.trimbleUrl && (
-            <a href={cfg.trimbleUrl} target="_blank" rel="noopener noreferrer" aria-label="Abrir en Trimble Connect"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-              <ExternalLink size={18} aria-hidden="true" /> <span className="hidden sm:inline">Trimble Connect</span>
-            </a>
-          )}
-        </div>
-      </header>
-
-      {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
-
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-3 min-h-0">
-        {/* ---------- Visor ---------- */}
-        <div ref={contenedor}
-          className={pantallaCompleta
-            ? 'fixed inset-0 z-[60] bg-slate-100'
-            : 'relative rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[72svh] min-h-[420px] lg:h-[76svh]'}>
-          <div ref={montaje} className="absolute inset-0" />
-
-          {/* Pisos, como un ascensor: arriba la cubierta, abajo el sótano */}
-          <nav aria-label="Pisos" className={`absolute left-2 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-0.5 p-1 ${barra}`}>
-            <span className="px-1 pb-0.5 text-[11px] font-black uppercase tracking-wide text-slate-500">Pisos</span>
-            <Pista texto="Ver todo el edificio" lado="derecha">
-              <button type="button" onClick={() => elegirPiso('TODOS')} aria-pressed={pisoSel === 'TODOS'} aria-label="Todo el edificio"
-                className={`flex h-11 w-11 items-center justify-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === 'TODOS' ? 'bg-primary text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
-                <Building2 size={20} aria-hidden="true" />
-              </button>
-            </Pista>
-            {pisosBoton.map(p => {
-              const n = (afect?.zonas || []).filter(z => z.piso === p.id).length;
-              return (
-                <Pista key={p.id} texto={`${p.nombre}${n ? ` · ${n} zonas con daños` : ''}`} lado="derecha">
-                  <button type="button" onClick={() => elegirPiso(p.id)} aria-pressed={pisoSel === p.id} aria-label={p.nombre}
-                    className={`relative flex h-11 w-11 items-center justify-center rounded-lg text-base font-black tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === p.id ? 'bg-primary text-white' : 'text-slate-800 hover:bg-slate-100'}`}>
-                    {etiquetaPiso(p)}
-                    {n > 0 && <span className={`absolute right-1 top-1 h-2 w-2 rounded-full ${pisoSel === p.id ? 'bg-white' : 'bg-rose-500'}`} aria-hidden="true" />}
-                  </button>
-                </Pista>
-              );
-            })}
-          </nav>
-
-          {/* Vistas */}
-          <div role="toolbar" aria-label="Vistas" className={`absolute right-2 top-2 z-20 flex gap-0.5 p-1 ${barra}`}>
-            <Herramienta icono={Rotate3d} texto="Afuera" pista="Ver el edificio completo desde afuera" activo={modo === 'orbita' && pisoSel === 'TODOS'} onClick={() => { setPisoSel('TODOS'); setSeleccion(null); irA('exterior', 'TODOS'); }} />
-            <Herramienta icono={MapIcon} texto="Planta" pista="Mirar desde arriba, como un plano" onClick={() => irA('planta')} />
-            <Herramienta icono={Footprints} texto="Caminar" pista={pisoSel === 'TODOS' ? 'Primero elige un piso para caminar por dentro' : 'Entrar al piso y caminar por dentro'} activo={modo === 'recorrido'} deshabilitado={pisoSel === 'TODOS'} presionable onClick={() => irA('recorrido')} />
-            <Herramienta icono={Scissors} texto="Cortar" pista={pisoSel === 'TODOS' ? 'Primero elige un piso para cortarlo' : 'Quitar el techo para ver el piso por dentro (corte a 1,2 m)'} activo={pisoSel !== 'TODOS' && corte} deshabilitado={pisoSel === 'TODOS'} presionable onClick={() => setCorte(c => !c)} />
-            <Herramienta icono={Camera} texto="Fotos" pista={pisoSel === 'TODOS' ? 'Elige un piso para ver las cámaras con las fotos de cada espacio' : verFotos ? 'Ocultar las cámaras con fotos del sitio' : 'Mostrar las cámaras con fotos del sitio'} activo={verFotos && puntosFotos.length > 0} presionable onClick={() => { setVerFotos(v => !v); setPuntoSel(null); }} />
-            <Herramienta icono={CircleHelp} texto="Ayuda" pista="Cómo moverse y qué significa cada símbolo" onClick={() => setAyuda(true)} />
-          </div>
-
-          {/* Navegación: zoom, girar, inicio, brújula, pantalla completa */}
-          <div role="toolbar" aria-label="Navegación" className={`absolute right-2 bottom-2 z-20 flex flex-col gap-0.5 p-1 ${barra}`}>
-            <Herramienta icono={ZoomIn} texto="Acercar" pista="Acercar" conTexto={false} lado="izquierda" onClick={() => acercar(0.7)} />
-            <Herramienta icono={ZoomOut} texto="Alejar" pista="Alejar" conTexto={false} lado="izquierda" onClick={() => acercar(1.4)} />
-            <Herramienta icono={RotateCcw} texto="Girar a la izquierda" pista="Girar a la izquierda" conTexto={false} lado="izquierda" onClick={() => rotar(-30)} />
-            <Herramienta icono={RotateCw} texto="Girar a la derecha" pista="Girar a la derecha" conTexto={false} lado="izquierda" onClick={() => rotar(30)} />
-            <Herramienta icono={House} texto="Volver al inicio" pista="Volver a la vista inicial" conTexto={false} lado="izquierda" onClick={() => elegirPiso('TODOS')} />
-            <Pista texto="Brújula: la flecha roja apunta al norte. Tócala para poner el norte arriba." lado="izquierda">
-              <button type="button" onClick={alNorte} aria-label="Poner el norte arriba" className="relative flex h-12 w-12 items-center justify-center rounded-lg hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-                <span ref={brujula} className="flex flex-col items-center will-change-transform" aria-hidden="true">
-                  <span className="text-[10px] font-black leading-none text-rose-600">N</span>
-                  <Navigation2 size={18} className="fill-rose-600 text-rose-600" />
-                </span>
-              </button>
-            </Pista>
-            {pantallaCompleta && <Herramienta icono={Share2} texto="Compartir" pista="Compartir una imagen y el enlace a esta vista" conTexto={false} lado="izquierda" onClick={compartir} />}
-            <Herramienta icono={pantallaCompleta ? Minimize2 : Maximize2} texto={pantallaCompleta ? 'Salir de pantalla completa' : 'Pantalla completa'} pista={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa'} conTexto={false} lado="izquierda" onClick={() => setPantallaCompleta(v => !v)} />
-          </div>
-
-          {/* Piso actual y carga */}
-          <div className="pointer-events-none absolute left-1/2 top-[72px] z-10 -translate-x-1/2 sm:left-16 sm:top-2 sm:translate-x-0">
-            <span className="rounded-full bg-slate-900/80 px-3 py-1.5 text-sm font-bold text-white shadow">{pisoNombre}</span>
-          </div>
-          {cargando && (
-            <div className="absolute left-1/2 top-[112px] z-10 -translate-x-1/2 rounded-lg bg-white/95 px-3 py-2 text-sm text-slate-700 shadow flex items-center gap-2 sm:top-12 sm:left-16 sm:translate-x-0" role="status">
-              <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> Cargando pisos {progreso.cargados}/{progreso.total}
-            </div>
-          )}
-
-          {/* Nombre del daño bajo el cursor */}
-          <div ref={etiquetaHover} className={`pointer-events-none absolute left-0 top-0 z-30 ${(hl && !seleccion) || hoverFoto ? 'opacity-100' : 'opacity-0'} transition-opacity`} aria-hidden="true">
-            {hoverFoto ? (
-              <span className="flex w-max max-w-[260px] items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[13px] font-semibold text-white shadow-lg">
-                <Camera size={14} aria-hidden="true" className="shrink-0" />
-                <span>{hoverFoto.titulo} · {hoverFoto.fotos.length} {hoverFoto.fotos.length === 1 ? 'foto' : 'fotos'} <span className="whitespace-nowrap font-normal text-slate-300">· clic para ver</span></span>
-              </span>
-            ) : hl && (
-              <span className="flex w-max max-w-[260px] items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[13px] font-semibold text-white shadow-lg">
-                <span className="h-3 w-3 shrink-0 rounded-sm ring-1 ring-white/40" style={{ background: hl.color }} />
-                <span>{hl.nombre} <span className="whitespace-nowrap font-normal text-slate-300">· clic para ver</span></span>
-              </span>
-            )}
-          </div>
-
-          {/* Cruceta para caminar (sirve en el celular) */}
-          <AnimatePresence>
-            {modo === 'recorrido' && (
-              <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }} transition={t}
-                className="absolute inset-x-0 bottom-2 z-20 flex justify-center pointer-events-none">
-                <div className={`pointer-events-auto grid grid-cols-3 gap-1 p-1.5 ${barra}`} role="group" aria-label="Caminar">
-                <span />
-                <button type="button" {...pad('Avanzar')} aria-label="Avanzar" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><ArrowBigUp size={24} aria-hidden="true" /></button>
-                <span />
-                <button type="button" {...pad('GirarIzq')} aria-label="Girar a la izquierda" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><RotateCcw size={22} aria-hidden="true" /></button>
-                <button type="button" {...pad('Retroceder')} aria-label="Retroceder" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><ArrowBigDown size={24} aria-hidden="true" /></button>
-                <button type="button" {...pad('GirarDer')} aria-label="Girar a la derecha" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><RotateCw size={22} aria-hidden="true" /></button>
-                <p className="col-span-3 pt-1 text-center text-[11px] font-semibold leading-tight text-slate-600">Mantén presionado para caminar</p>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Pista de gestos la primera vez */}
-          <AnimatePresence>
-            {verPista && modo !== 'recorrido' && !seleccion && !puntoSel && (
-              <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={t}
-                className="absolute bottom-2 left-[68px] right-[68px] z-10 mx-auto flex max-w-md items-start gap-2 rounded-xl bg-slate-900/90 p-3 text-sm text-white shadow-lg">
-                <p className="flex-1 leading-snug">
-                  {tactil()
-                    ? <>Un dedo: <b>mover</b> · Pellizcar: <b>acercar</b> · Dos dedos: <b>girar</b> · Toca un color: <b>ver el daño</b></>
-                    : <>Arrastra: <b>mover</b> · Rueda: <b>acercar</b> · Clic derecho: <b>girar</b> · Clic en un color: <b>ver el daño</b></>}
-                </p>
-                <button type="button" onClick={cerrarPista} aria-label="Entendido, ocultar la pista" className="-m-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-white/10"><X size={18} aria-hidden="true" /></button>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Ficha de la afectación tocada */}
-          <AnimatePresence>
-            {seleccion && sl && (
-              <motion.section key={seleccion.idx} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={t}
-                aria-label="Afectación seleccionada"
-                className="absolute bottom-2 left-2 right-2 z-30 max-h-[calc(100%-5rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-2xl sm:left-[68px] sm:right-auto sm:w-[360px]">
-                <div className="flex items-start gap-3">
-                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ring-1 ring-black/10" style={{ background: sl.color }}>
-                    <IconoSel size={20} aria-hidden="true" className="drop-shadow" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{GRUPOS_AFECTACION[sl.grupo]?.titulo || sl.grupo} · {sl.codigo}</p>
-                    <h3 className="text-lg font-black leading-tight text-slate-900">{sl.nombre}</h3>
-                  </div>
-                  <button type="button" onClick={() => setSeleccion(null)} aria-label="Cerrar" className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
-                </div>
-                {DESCRIPCION_AFECTACION[sl.codigo] && <p className="mt-2 text-[15px] leading-snug text-slate-700">{DESCRIPCION_AFECTACION[sl.codigo]}</p>}
-                <dl className="mt-2 grid grid-cols-2 gap-2 text-sm">
-                  <div className="rounded-lg bg-slate-50 px-3 py-2"><dt className="text-xs text-slate-500">Dónde</dt><dd className="font-bold text-slate-900">{seleccion.piso}</dd></div>
-                  {seleccion.zona.area > 0 && <div className="rounded-lg bg-slate-50 px-3 py-2"><dt className="text-xs text-slate-500">Área de la zona</dt><dd className="font-bold text-slate-900 tabular-nums">{m2(seleccion.zona.area)}</dd></div>}
-                </dl>
-                {lesionesDe(seleccion.zona.piso, sl.codigo).map(f => (
-                  <div key={f.ficha} className="mt-3 rounded-xl border border-slate-200 p-2.5">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Ficha de lesión {f.ficha}{f.componente ? ` · ${f.componente}` : ''}</p>
-                    {f.descripcion && <p className={`mt-1 text-sm leading-snug text-slate-700 ${leerMas ? '' : 'line-clamp-3'}`}>{f.descripcion}</p>}
-                    {leerMas && f.causa && <p className="mt-1.5 text-sm leading-snug text-slate-700"><b>Posible causa:</b> {f.causa}</p>}
-                    {leerMas && f.espacios?.length > 0 && <p className="mt-1.5 text-sm text-slate-700"><b>Espacios afectados:</b> {f.espacios.join(', ')}</p>}
-                    {(f.descripcion?.length > 160 || f.causa || f.espacios?.length) && (
-                      <button type="button" onClick={() => setLeerMas(v => !v)} className="mt-1 min-h-[36px] text-sm font-semibold text-primary underline-offset-2 hover:underline">{leerMas ? 'Ver menos' : 'Leer causa y espacios'}</button>
-                    )}
-                    {f.fotosVisor.length > 0 && (
-                      <ul className="mt-1.5 grid grid-cols-3 gap-1.5">
-                        {f.fotosVisor.map((ft, i) => (
-                          <li key={ft.src}>
-                            <button type="button" onClick={() => setVisor({ fotos: f.fotosVisor, indice: i })} aria-label={`Ver foto ${i + 1} de la ficha ${f.ficha}${ft.texto ? `: ${ft.texto}` : ''}`}
-                              className="group block aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary">
-                              <img src={ft.srcPequena} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105 motion-reduce:transition-none" />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ))}
-                {fotosDeZona && (
-                  <button type="button" onClick={() => abrirPuntoFotos(fotosDeZona)}
-                    className="mt-2 flex min-h-[48px] w-full items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-2 text-left hover:border-primary">
-                    <img src={fotosDeZona.fotos[0]?.srcPequena} alt="" className="h-10 w-14 shrink-0 rounded object-cover bg-slate-200" loading="lazy" />
-                    <span className="min-w-0 flex-1 text-sm"><b className="text-slate-900">Ver fotos del sitio</b><span className="block truncate text-slate-600">{fotosDeZona.titulo} · {fotosDeZona.fotos.length} fotos</span></span>
-                    <Camera size={18} aria-hidden="true" className="shrink-0 text-slate-500" />
-                  </button>
-                )}
-                <div className="mt-3 grid grid-cols-3 gap-2">
-                  <button type="button" onClick={() => verZona(seleccion.zona)} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><ZoomIn size={16} aria-hidden="true" /> Acercar</button>
-                  <button type="button" onClick={() => { alternarCodigo(sl.codigo); setSeleccion(null); }} aria-label="Ocultar este tipo de daño" className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><EyeOff size={16} aria-hidden="true" /> Ocultar</button>
-                  <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-2 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar</button>
-                </div>
-              </motion.section>
-            )}
-          </AnimatePresence>
-
-          {/* Fotos del punto tocado (en pantallas anchas, las de lesión van en el panel lateral) */}
-          <AnimatePresence>
-            {puntoSel && !panelLateral && (
-              <motion.section key={puntoSel.id} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={t}
-                aria-label="Fotos del sitio"
-                className="absolute bottom-2 left-2 right-2 z-30 max-h-[calc(100%-5rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl sm:left-[68px] sm:right-auto sm:w-[380px] sm:p-4">
-                <div className="flex items-start gap-3">
-                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white" style={{ background: COLOR_FOTO[puntoSel.tipo] }}>
-                    <Camera size={20} aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{puntoSel.tipo === 'obra' ? 'Fotos de obra' : puntoSel.tipo === 'lesion' ? `Lesiones · ${puntoSel.items.length} ${puntoSel.items.length === 1 ? 'foto' : 'fotos'}` : 'Registro fotográfico'} · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
-                    <h3 className="text-lg font-black leading-tight text-slate-900">{puntoSel.tipo === 'lesion' && puntoSel.lugar ? `${puntoSel.lugar} y alrededores` : puntoSel.titulo}</h3>
-                    {puntoSel.subtitulo && puntoSel.tipo === 'registro' && <p className="text-sm text-slate-600">{puntoSel.subtitulo}</p>}
-
-                  </div>
-                  {puntoSel.tipo === 'lesion' && (
-                    <button type="button" onClick={compartir} aria-label="Enviar este espacio" className="-mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-primary hover:bg-slate-100"><Share2 size={20} aria-hidden="true" /></button>
-                  )}
-                  <button type="button" onClick={() => setPuntoSel(null)} aria-label="Cerrar" className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
-                </div>
-                {puntoSel.tipo === 'lesion' && <div className="mt-2">{listaDetalle(puntoSel, true)}</div>}
-                <ul className={`mt-3 grid grid-cols-3 gap-1.5 ${puntoSel.tipo === 'lesion' ? 'hidden' : ''}`}>
-                  {puntoSel.fotos.map((f, i) => (
-                    <li key={f.src}>
-                      <button type="button" onClick={() => setVisor({ fotos: puntoSel.fotos, indice: i })} aria-label={`Ver foto ${i + 1} de ${puntoSel.fotos.length}${f.texto ? `: ${f.texto}` : ''}`}
-                        className="group relative block aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary">
-                        <img src={f.srcPequena} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105 motion-reduce:transition-none" />
-                        {f.fecha && <span className="absolute bottom-0 left-0 right-0 bg-black/55 px-1 py-0.5 text-[10px] font-semibold text-white">{f.fecha}</span>}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                {puntoSel.tipo !== 'lesion' && <p className="mt-2 text-xs text-slate-500">Toca una foto para verla en grande y leer su descripción.</p>}
-                <div className={`mt-2 grid gap-2 ${puntoSel.tipo === 'lesion' ? 'hidden' : ''} ${(puntoSel.tipo === 'registro' && puedeAbrirFicha()) ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                  {puntoSel.tipo === 'registro' && puedeAbrirFicha() && (
-                    <button type="button" onClick={() => abrirFicha(puntoSel.ficha)} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><BookOpen size={16} aria-hidden="true" /> Abrir la ficha</button>
-                  )}
-                  <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-2 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar</button>
-                </div>
-              </motion.section>
-            )}
-          </AnimatePresence>
-
-          {/* Compartir (computador, sin menú nativo) */}
-          <AnimatePresence>
-            {menuCompartir && (
-              <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} transition={t}
-                role="dialog" aria-label="Compartir" className="absolute right-2 top-[76px] z-40 w-[280px] rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl">
-                <div className="mb-1 flex items-center justify-between">
-                  <p className="font-black text-slate-900">Compartir</p>
-                  <button type="button" onClick={() => setMenuCompartir(false)} aria-label="Cerrar" className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={18} aria-hidden="true" /></button>
-                </div>
-                <p className="mb-2 text-sm text-slate-600">{textoCompartir()}</p>
-                <label htmlFor="enlace3d" className="sr-only">Enlace a esta vista</label>
-                <input id="enlace3d" readOnly value={enlace()} onFocus={(e) => e.target.select()}
-                  className="mb-2 w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs text-slate-700" />
-                <button type="button" onClick={copiarEnlace} className="mb-1 flex min-h-[48px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold text-slate-800 hover:bg-slate-100"><Link2 size={18} aria-hidden="true" /> Copiar enlace a esta vista</button>
-                <button type="button" onClick={descargarImagen} className="flex min-h-[48px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold text-slate-800 hover:bg-slate-100"><Download size={18} aria-hidden="true" /> Descargar imagen</button>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Aviso breve */}
-          <AnimatePresence>
-            {aviso && (
-              <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={t}
-                className="pointer-events-none absolute inset-x-2 top-[72px] z-50 flex justify-center">
-                <p role="status" className="flex items-center gap-2 rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-lg">
-                  <Check size={16} aria-hidden="true" /> {aviso}
-                </p>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Ayuda */}
-          <AnimatePresence>
-            {ayuda && (
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reducir ? 0 : 0.15 }}
-                className="absolute inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-2 sm:items-center" onClick={() => setAyuda(false)}>
-                <motion.div role="dialog" aria-modal="true" aria-labelledby="ayuda3d" initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 40, opacity: 0 }} transition={t}
-                  onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl">
-                  <div className="flex items-center justify-between">
-                    <h3 id="ayuda3d" className="text-lg font-black text-slate-900">Cómo usar el modelo</h3>
-                    <button type="button" onClick={() => setAyuda(false)} aria-label="Cerrar ayuda" className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
-                  </div>
-                  <h4 className="mt-2 text-sm font-black uppercase tracking-wide text-slate-500">Moverse</h4>
-                  <ul className="mt-1 grid gap-1 text-[15px] text-slate-700">
-                    <li><b>Computador:</b> arrastra para mover el plano, usa la rueda para acercar hacia donde apuntas y el clic derecho para girar.</li>
-                    <li><b>Celular:</b> un dedo para mover, pellizca para acercar y gira con dos dedos.</li>
-                    <li><b>Caminando:</b> arrastrar es mirar alrededor.</li>
-                  </ul>
-                  <h4 className="mt-3 text-sm font-black uppercase tracking-wide text-slate-500">Botones</h4>
-                  <ul className="mt-1 grid gap-2 text-[15px] text-slate-700">
-                    {[
-                      [Building2, 'Pisos', 'A la izquierda. Elige un piso (S = sótano). El punto rojo indica que ese piso tiene daños.'],
-                      [Rotate3d, 'Afuera', 'El edificio completo, visto desde afuera.'],
-                      [MapIcon, 'Planta', 'Vista desde arriba, como un plano.'],
-                      [Footprints, 'Caminar', 'Entra al piso; usa las flechas de la pantalla o W A S D.'],
-                      [Scissors, 'Cortar', 'Quita lo que está encima para ver el piso por dentro.'],
-                      [ZoomIn, 'Acercar y alejar', 'También con la rueda o pellizcando.'],
-                      [RotateCw, 'Girar', 'Da la vuelta al edificio de a poco.'],
-                      [House, 'Inicio', 'Vuelve a la vista inicial.'],
-                      [Navigation2, 'Brújula', 'La flecha roja apunta al norte; tócala para poner el norte arriba.'],
-                      [Camera, 'Fotos', 'Cámaras azules: registro fotográfico de cada espacio. Rojas: fotos de las fichas de lesión, donde se tomó cada una. Verdes: fotos de obra. Tócalas para ver las fotos.'],
-                      [Share2, 'Compartir', 'Envía una imagen y un enlace que abre esta misma vista.'],
-                    ].map(([I, n, d]) => (
-                      <li key={n} className="flex items-start gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"><I size={18} aria-hidden="true" /></span>
-                        <span><b>{n}.</b> {d}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <h4 className="mt-3 text-sm font-black uppercase tracking-wide text-slate-500">Colores</h4>
-                  <p className="mt-1 text-[15px] text-slate-700">Cada mancha de color es un daño marcado en los planos de calificación. Tócala para ver qué es, dónde está y su área. En la lista <b>¿Qué daños hay?</b> puedes leer qué significa cada uno y encenderlo o apagarlo con el ojo.</p>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* ---------- Leyenda ---------- */}
-        <aside className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-2 min-h-0 lg:max-h-[76svh]" aria-labelledby={panelLateral ? 'detalle3d' : 'leyenda3d'}>
-          {panelLateral ? (
-            <motion.div key={puntoSel.id} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={t} className="flex min-h-0 flex-col gap-2">
-              <div className="flex items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Fichas de lesión · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
-                  <h3 id="detalle3d" className="text-lg font-black leading-tight text-slate-900">{puntoSel.lugar ? `${puntoSel.lugar} y alrededores` : 'Fotos en este punto'}</h3>
-                  <p className="text-sm text-slate-600">{puntoSel.items.length} {puntoSel.items.length === 1 ? 'foto' : 'fotos'}. Cada número está en el modelo donde se tomó la foto.</p>
-                </div>
-                <button type="button" onClick={() => setPuntoSel(null)} aria-label="Cerrar y volver a la lista de daños" className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
-              </div>
-              <div className="min-h-0 overflow-y-auto pr-1">{listaDetalle(puntoSel)}</div>
-              <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar este espacio</button>
-            </motion.div>
-          ) : (<>
+  // Contenido de la lista de daños (panel lateral en computador; hoja inferior en el celular)
+  const leyendaContenido = (enHoja) => (<>
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 id="leyenda3d" className="text-lg font-black text-slate-900">¿Qué daños hay?</h3>
               <p className="text-sm text-slate-600">{pisoNombre}{afect ? ` · ${Object.values(conteos).reduce((a, c) => a + c.n, 0)} zonas` : ''}</p>
             </div>
+            <div className="flex shrink-0 items-center gap-1">
             <button type="button" onClick={() => setVerAfect(v => !v)} aria-pressed={verAfect}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:border-primary">
               {verAfect ? <Eye size={16} aria-hidden="true" /> : <EyeOff size={16} aria-hidden="true" />} {verAfect ? 'Ocultar todo' : 'Mostrar todo'}
             </button>
+            {enHoja && <button type="button" onClick={() => setVerLeyenda(false)} aria-label="Cerrar la lista de daños" className="-mr-1 flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>}
+            </div>
           </div>
           <div className="flex flex-col gap-1.5 rounded-lg border border-slate-200 p-2">
             {hayTecho && (
@@ -1711,7 +1389,7 @@ export default function Modelo3DView({ frentes = [] }) {
           })()}
           {!afect && <p className="text-sm text-slate-600">Aún no se han exportado las afectaciones de los planos de calificación (Revit). El modelo ya se puede recorrer.</p>}
           {afect && grupos.length === 0 && <p className="text-sm text-slate-600">Este piso no tiene afectaciones registradas.</p>}
-          <div className={`flex flex-col gap-3 overflow-y-auto pr-1 ${verAfect ? '' : 'opacity-50'}`}>
+          <div className={`flex flex-col gap-3 pr-1 ${enHoja ? '' : 'overflow-y-auto'} ${verAfect ? '' : 'opacity-50'}`}>
             {grupos.map(g => {
               const IG = ICONO_GRUPO[g.grupo] || Droplets;
               const info = GRUPOS_AFECTACION[g.grupo];
@@ -1774,7 +1452,431 @@ export default function Modelo3DView({ frentes = [] }) {
             })}
           </div>
           <p className="mt-auto border-t border-slate-100 pt-2 text-xs text-slate-500">{meta ? `Fuente: ${meta.fuente} y planos de calificación (Revit).` : 'Cargando…'}</p>
-          </>)}
+  </>);
+
+  if (!cfg.url) return <div className="p-6 text-slate-600">Este proyecto no tiene modelo 3D.</div>;
+
+  const cargando = progreso.total > 0 && progreso.cargados < progreso.total;
+  const pisosBoton = (meta?.pisos || []).filter(p => p.id !== 'OTROS').slice().reverse();
+  const pisoNombre = pisoSel === 'TODOS' ? 'Todo el edificio' : meta?.pisos.find(p => p.id === pisoSel)?.nombre;
+  const hl = hover ? infoCodigo(hover) : null;
+  const sl = seleccion ? infoCodigo(seleccion.zona.codigo) : null;
+  const IconoSel = sl ? ICONO_GRUPO[sl.grupo] || Droplets : null;
+  const t = reducir ? { duration: 0 } : RESORTE;
+  const pad = (codigo) => ({
+    onPointerDown: (e) => { e.preventDefault(); motor.current?.teclas.add(codigo); },
+    onPointerUp: () => motor.current?.teclas.delete(codigo),
+    onPointerLeave: () => motor.current?.teclas.delete(codigo),
+    onPointerCancel: () => motor.current?.teclas.delete(codigo),
+    onContextMenu: (e) => e.preventDefault(),
+  });
+  const barra = 'rounded-xl border border-slate-200 bg-white/95 shadow-md backdrop-blur';
+  const movil = !esAncho;
+  const hayHoja = movil && (seleccion || (puntoSel && !panelLateral));
+  const hojaAbierta = (hayHoja && !hojaMin) || (movil && verLeyenda);
+  // Hoja inferior del celular: se arrastra desde el asa; hacia abajo se minimiza (o se cierra la lista)
+  const propsHoja = (alCerrar) => (movil ? {
+    drag: 'y', dragControls: arrastre, dragListener: false, dragConstraints: { top: 0, bottom: 0 }, dragElastic: { top: 0.05, bottom: 0.6 },
+    onDragStart: () => { arrastrando.current = true; },
+    onDragEnd: (e, info) => {
+      setTimeout(() => { arrastrando.current = false; }, 50);
+      if (info.offset.y > 50 || info.velocity.y > 500) { if (alCerrar) alCerrar(); else setHojaMin(true); }
+      else if (info.offset.y < -40) setHojaMin(false);
+    },
+  } : {});
+  const asa = (etiqueta, alTocar) => movil && (
+    <button type="button" onPointerDown={(e) => arrastre.start(e)} onClick={() => { if (!arrastrando.current) alTocar(); }}
+      aria-label={etiqueta} className="-mx-3 -mt-3 mb-0.5 flex h-8 w-[calc(100%+1.5rem)] touch-none items-center justify-center">
+      <span className="h-1.5 w-11 rounded-full bg-slate-300" aria-hidden="true" />
+    </button>
+  );
+  const claseHoja = movil
+    ? 'absolute inset-x-0 bottom-0 z-30 max-h-[48%] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-slate-200 bg-white px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_30px_rgba(15,23,42,0.18)]'
+    : 'absolute bottom-2 left-[68px] z-30 max-h-[calc(100%-5rem)] w-[380px] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl';
+
+  return (
+    <div className={solo
+      ? 'flex h-[100dvh] w-full flex-col gap-3 overflow-hidden lg:p-4'
+      : 'flex-1 p-3 md:p-6 flex flex-col gap-3 max-w-[1600px] mx-auto w-full'}>
+      <header className={`${solo && movil ? 'hidden' : 'flex'} items-center justify-between gap-2`}>
+        <div className="min-w-0">
+          {solo && <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{project?.name}</p>}
+          <h2 className="truncate text-lg md:text-2xl font-black font-headline tracking-tight text-slate-900">Modelo 3D y afectaciones</h2>
+          <p className="hidden md:block text-base text-slate-600">
+            Elige un piso, gira el edificio y toca una mancha de color para saber qué daño es.
+          </p>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <button type="button" onClick={compartir} aria-label="Compartir esta vista" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-lg bg-primary px-3 text-sm font-bold text-white shadow-sm hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:px-4">
+            <Share2 size={18} aria-hidden="true" /> <span className="hidden sm:inline">Compartir</span>
+          </button>
+          {cfg.trimbleUrl && !solo && (
+            <a href={cfg.trimbleUrl} target="_blank" rel="noopener noreferrer" aria-label="Abrir en Trimble Connect"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+              <ExternalLink size={18} aria-hidden="true" /> <span className="hidden sm:inline">Trimble Connect</span>
+            </a>
+          )}
+        </div>
+      </header>
+
+      {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+
+      <div className={`grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-3 min-h-0 ${solo ? 'flex-1' : ''}`}>
+        {/* ---------- Visor ---------- */}
+        <div ref={contenedor}
+          className={pantallaCompleta
+            ? 'fixed inset-0 z-[60] bg-slate-100'
+            : solo
+              ? `relative h-full min-h-0 overflow-hidden bg-slate-100 ${movil ? '' : 'rounded-xl border border-slate-200'}`
+              : 'relative rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[calc(100dvh-141px)] min-h-[400px] md:h-[72svh] lg:h-[76svh]'}>
+          <div ref={montaje} className="absolute inset-0" />
+
+          {/* Pisos, como un ascensor: arriba la cubierta, abajo el sótano */}
+          {movil && (
+            <button type="button" onClick={() => setPisosAbiertos(v => !v)} aria-expanded={pisosAbiertos} aria-controls="pisos3d"
+              aria-label={`Piso: ${pisoNombre}. Cambiar de piso`}
+              className={`absolute left-2 top-[70px] z-40 flex min-h-[52px] min-w-[52px] flex-col items-center justify-center rounded-xl px-1.5 ${pisosAbiertos ? 'bg-primary text-white shadow-md' : `${barra} text-slate-900`}`}>
+              <span className={`text-[10px] font-black uppercase leading-none tracking-wide ${pisosAbiertos ? 'text-white/85' : 'text-slate-500'}`}>Piso</span>
+              <span className="flex items-center gap-0.5 text-lg font-black leading-tight tabular-nums">
+                {pisoSel === 'TODOS' ? <Building2 size={18} aria-hidden="true" /> : etiquetaPiso(meta?.pisos.find(p => p.id === pisoSel) || { id: pisoSel })}
+                <ChevronDown size={14} aria-hidden="true" className={`transition-transform ${pisosAbiertos ? 'rotate-180' : ''}`} />
+              </span>
+            </button>
+          )}
+          <AnimatePresence>
+          {(!movil || pisosAbiertos) && (
+          <motion.nav id="pisos3d" aria-label="Pisos" key="pisos"
+            initial={movil ? { opacity: 0, y: -8 } : false} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={t}
+            className={`absolute left-2 z-40 flex flex-col items-center gap-0.5 p-1 ${barra} ${movil ? 'top-[128px] max-h-[calc(100%-136px)] overflow-y-auto' : 'top-1/2 -translate-y-1/2 !z-20'}`}>
+            {!movil && <span className="px-1 pb-0.5 text-[11px] font-black uppercase tracking-wide text-slate-500">Pisos</span>}
+            <Pista texto="Ver todo el edificio" lado="derecha">
+              <button type="button" onClick={() => { elegirPiso('TODOS'); setPisosAbiertos(false); }} aria-pressed={pisoSel === 'TODOS'} aria-label="Todo el edificio"
+                className={`flex h-11 w-11 items-center justify-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === 'TODOS' ? 'bg-primary text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+                <Building2 size={20} aria-hidden="true" />
+              </button>
+            </Pista>
+            {pisosBoton.map(p => {
+              const n = (afect?.zonas || []).filter(z => z.piso === p.id).length;
+              return (
+                <Pista key={p.id} texto={`${p.nombre}${n ? ` · ${n} zonas con daños` : ''}`} lado="derecha">
+                  <button type="button" onClick={() => { elegirPiso(p.id); setPisosAbiertos(false); }} aria-pressed={pisoSel === p.id} aria-label={p.nombre}
+                    className={`relative flex h-11 w-11 items-center justify-center rounded-lg text-base font-black tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === p.id ? 'bg-primary text-white' : 'text-slate-800 hover:bg-slate-100'}`}>
+                    {etiquetaPiso(p)}
+                    {n > 0 && <span className={`absolute right-1 top-1 h-2 w-2 rounded-full ${pisoSel === p.id ? 'bg-white' : 'bg-rose-500'}`} aria-hidden="true" />}
+                  </button>
+                </Pista>
+              );
+            })}
+          </motion.nav>
+          )}
+          </AnimatePresence>
+
+          {/* Vistas */}
+          <div role="toolbar" aria-label="Vistas" className={`absolute right-2 top-2 z-20 flex gap-0.5 p-1 ${barra} ${movil ? 'left-2 justify-between' : ''}`}>
+            {!movil && <Herramienta icono={Rotate3d} texto="Afuera" pista="Ver el edificio completo desde afuera" activo={modo === 'orbita' && pisoSel === 'TODOS'} onClick={() => { setPisoSel('TODOS'); setSeleccion(null); irA('exterior', 'TODOS'); }} />}
+            <Herramienta icono={MapIcon} texto="Planta" pista="Mirar desde arriba, como un plano" onClick={() => irA('planta')} />
+            <Herramienta icono={Footprints} texto="Caminar" pista={pisoSel === 'TODOS' ? 'Primero elige un piso para caminar por dentro' : 'Entrar al piso y caminar por dentro'} activo={modo === 'recorrido'} deshabilitado={pisoSel === 'TODOS'} presionable onClick={() => irA('recorrido')} />
+            <Herramienta icono={Scissors} texto="Cortar" pista={pisoSel === 'TODOS' ? 'Primero elige un piso para cortarlo' : 'Quitar el techo para ver el piso por dentro (corte a 1,2 m)'} activo={pisoSel !== 'TODOS' && corte} deshabilitado={pisoSel === 'TODOS'} presionable onClick={() => setCorte(c => !c)} />
+            <Herramienta icono={Camera} texto="Fotos" pista={pisoSel === 'TODOS' ? 'Elige un piso para ver las cámaras con las fotos de cada espacio' : verFotos ? 'Ocultar las cámaras con fotos del sitio' : 'Mostrar las cámaras con fotos del sitio'} activo={verFotos && puntosFotos.length > 0} presionable onClick={() => { setVerFotos(v => !v); setPuntoSel(null); }} />
+            {movil && <Herramienta icono={Layers} texto="Daños" pista="Lista de daños, capas y fotos" activo={verLeyenda} presionable onClick={() => { setVerLeyenda(v => !v); setPuntoSel(null); setSeleccion(null); setPisosAbiertos(false); }} />}
+            <Herramienta icono={CircleHelp} texto="Ayuda" pista="Cómo moverse y qué significa cada símbolo" onClick={() => setAyuda(true)} />
+          </div>
+
+          {/* Navegación: zoom, girar, inicio, brújula, pantalla completa */}
+          <div role="toolbar" aria-label="Navegación" className={`absolute right-2 z-20 flex flex-col gap-0.5 p-1 ${barra} ${hojaAbierta ? 'hidden' : ''} ${hayHoja ? 'bottom-[96px]' : 'bottom-2'}`}>
+            {!movil && <>
+            <Herramienta icono={ZoomIn} texto="Acercar" pista="Acercar" conTexto={false} lado="izquierda" onClick={() => acercar(0.7)} />
+            <Herramienta icono={ZoomOut} texto="Alejar" pista="Alejar" conTexto={false} lado="izquierda" onClick={() => acercar(1.4)} />
+            <Herramienta icono={RotateCcw} texto="Girar a la izquierda" pista="Girar a la izquierda" conTexto={false} lado="izquierda" onClick={() => rotar(-30)} />
+            <Herramienta icono={RotateCw} texto="Girar a la derecha" pista="Girar a la derecha" conTexto={false} lado="izquierda" onClick={() => rotar(30)} />
+            </>}
+            <Herramienta icono={House} texto="Volver al inicio" pista="Volver a la vista inicial" conTexto={false} lado="izquierda" onClick={() => elegirPiso('TODOS')} />
+            <Pista texto="Brújula: la flecha roja apunta al norte. Tócala para poner el norte arriba." lado="izquierda">
+              <button type="button" onClick={alNorte} aria-label="Poner el norte arriba" className="relative flex h-12 w-12 items-center justify-center rounded-lg hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                <span ref={brujula} className="flex flex-col items-center will-change-transform" aria-hidden="true">
+                  <span className="text-[10px] font-black leading-none text-rose-600">N</span>
+                  <Navigation2 size={18} className="fill-rose-600 text-rose-600" />
+                </span>
+              </button>
+            </Pista>
+            {(pantallaCompleta || (solo && movil)) && <Herramienta icono={Share2} texto="Compartir" pista="Compartir una imagen y el enlace a esta vista" conTexto={false} lado="izquierda" onClick={compartir} />}
+            {!solo && <Herramienta icono={pantallaCompleta ? Minimize2 : Maximize2} texto={pantallaCompleta ? 'Salir de pantalla completa' : 'Pantalla completa'} pista={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa'} conTexto={false} lado="izquierda" onClick={() => setPantallaCompleta(v => !v)} />}
+          </div>
+
+          {/* Piso actual y carga */}
+          <div className={`pointer-events-none absolute z-10 ${movil ? 'left-[66px] top-[82px]' : 'left-16 top-2'}`}>
+            <span className="rounded-full bg-slate-900/80 px-3 py-1.5 text-sm font-bold text-white shadow">{pisoNombre}</span>
+          </div>
+          {cargando && (
+            <div className={`absolute z-10 rounded-lg bg-white/95 px-3 py-2 text-sm text-slate-700 shadow flex items-center gap-2 ${movil ? 'left-[66px] top-[118px]' : 'left-16 top-12'}`} role="status">
+              <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> Cargando pisos {progreso.cargados}/{progreso.total}
+            </div>
+          )}
+
+          {/* Nombre del daño bajo el cursor */}
+          <div ref={etiquetaHover} className={`pointer-events-none absolute left-0 top-0 z-30 ${(hl && !seleccion) || hoverFoto ? 'opacity-100' : 'opacity-0'} transition-opacity`} aria-hidden="true">
+            {hoverFoto ? (
+              <span className="flex w-max max-w-[260px] items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[13px] font-semibold text-white shadow-lg">
+                <Camera size={14} aria-hidden="true" className="shrink-0" />
+                <span>{hoverFoto.titulo} · {hoverFoto.fotos.length} {hoverFoto.fotos.length === 1 ? 'foto' : 'fotos'} <span className="whitespace-nowrap font-normal text-slate-300">· clic para ver</span></span>
+              </span>
+            ) : hl && (
+              <span className="flex w-max max-w-[260px] items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[13px] font-semibold text-white shadow-lg">
+                <span className="h-3 w-3 shrink-0 rounded-sm ring-1 ring-white/40" style={{ background: hl.color }} />
+                <span>{hl.nombre} <span className="whitespace-nowrap font-normal text-slate-300">· clic para ver</span></span>
+              </span>
+            )}
+          </div>
+
+          {/* Cruceta para caminar (sirve en el celular) */}
+          <AnimatePresence>
+            {modo === 'recorrido' && (
+              <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }} transition={t}
+                className="absolute inset-x-0 bottom-2 z-20 flex justify-center pointer-events-none">
+                <div className={`pointer-events-auto grid grid-cols-3 gap-1 p-1.5 ${barra}`} role="group" aria-label="Caminar">
+                <span />
+                <button type="button" {...pad('Avanzar')} aria-label="Avanzar" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><ArrowBigUp size={24} aria-hidden="true" /></button>
+                <span />
+                <button type="button" {...pad('GirarIzq')} aria-label="Girar a la izquierda" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><RotateCcw size={22} aria-hidden="true" /></button>
+                <button type="button" {...pad('Retroceder')} aria-label="Retroceder" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><ArrowBigDown size={24} aria-hidden="true" /></button>
+                <button type="button" {...pad('GirarDer')} aria-label="Girar a la derecha" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><RotateCw size={22} aria-hidden="true" /></button>
+                <p className="col-span-3 pt-1 text-center text-[11px] font-semibold leading-tight text-slate-600">Mantén presionado para caminar</p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Pista de gestos la primera vez */}
+          <AnimatePresence>
+            {verPista && modo !== 'recorrido' && !seleccion && !puntoSel && !verLeyenda && (
+              <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={t}
+                className={`absolute bottom-2 z-10 mx-auto flex max-w-md items-start gap-2 rounded-xl bg-slate-900/90 p-3 text-sm text-white shadow-lg ${movil ? 'left-2 right-[72px]' : 'left-[68px] right-[68px]'}`}>
+                <p className="flex-1 leading-snug">
+                  {tactil()
+                    ? <>Un dedo: <b>mover</b> · Pellizcar: <b>acercar</b> · Dos dedos: <b>girar</b> · Toca un color: <b>ver el daño</b></>
+                    : <>Arrastra: <b>mover</b> · Rueda: <b>acercar</b> · Clic derecho: <b>girar</b> · Clic en un color: <b>ver el daño</b></>}
+                </p>
+                <button type="button" onClick={cerrarPista} aria-label="Entendido, ocultar la pista" className="-m-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-white/10"><X size={18} aria-hidden="true" /></button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Ficha de la afectación tocada */}
+          <AnimatePresence>
+            {seleccion && sl && (
+              <motion.section key={seleccion.idx} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={t}
+                aria-label="Afectación seleccionada" {...propsHoja()} className={claseHoja}>
+                {asa(hojaMin ? 'Mostrar el detalle del daño' : 'Minimizar para ver el modelo', () => setHojaMin(v => !v))}
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ring-1 ring-black/10" style={{ background: sl.color }}>
+                    <IconoSel size={20} aria-hidden="true" className="drop-shadow" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{GRUPOS_AFECTACION[sl.grupo]?.titulo || sl.grupo} · {sl.codigo}</p>
+                    <h3 className="text-lg font-black leading-tight text-slate-900">{sl.nombre}</h3>
+                  </div>
+                  <button type="button" onClick={() => setSeleccion(null)} aria-label="Cerrar" className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
+                </div>
+                {!(movil && hojaMin) && <>
+                {DESCRIPCION_AFECTACION[sl.codigo] && <p className="mt-2 text-[15px] leading-snug text-slate-700">{DESCRIPCION_AFECTACION[sl.codigo]}</p>}
+                <dl className="mt-2 grid grid-cols-2 gap-2 text-sm">
+                  <div className="rounded-lg bg-slate-50 px-3 py-2"><dt className="text-xs text-slate-500">Dónde</dt><dd className="font-bold text-slate-900">{seleccion.piso}</dd></div>
+                  {seleccion.zona.area > 0 && <div className="rounded-lg bg-slate-50 px-3 py-2"><dt className="text-xs text-slate-500">Área de la zona</dt><dd className="font-bold text-slate-900 tabular-nums">{m2(seleccion.zona.area)}</dd></div>}
+                </dl>
+                {lesionesDe(seleccion.zona.piso, sl.codigo).map(f => (
+                  <div key={f.ficha} className="mt-3 rounded-xl border border-slate-200 p-2.5">
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Ficha de lesión {f.ficha}{f.componente ? ` · ${f.componente}` : ''}</p>
+                    {f.descripcion && <p className={`mt-1 text-sm leading-snug text-slate-700 ${leerMas ? '' : 'line-clamp-3'}`}>{f.descripcion}</p>}
+                    {leerMas && f.causa && <p className="mt-1.5 text-sm leading-snug text-slate-700"><b>Posible causa:</b> {f.causa}</p>}
+                    {leerMas && f.espacios?.length > 0 && <p className="mt-1.5 text-sm text-slate-700"><b>Espacios afectados:</b> {f.espacios.join(', ')}</p>}
+                    {(f.descripcion?.length > 160 || f.causa || f.espacios?.length) && (
+                      <button type="button" onClick={() => setLeerMas(v => !v)} className="mt-1 min-h-[36px] text-sm font-semibold text-primary underline-offset-2 hover:underline">{leerMas ? 'Ver menos' : 'Leer causa y espacios'}</button>
+                    )}
+                    {f.fotosVisor.length > 0 && (
+                      <ul className="mt-1.5 grid grid-cols-3 gap-1.5">
+                        {f.fotosVisor.map((ft, i) => (
+                          <li key={ft.src}>
+                            <button type="button" onClick={() => setVisor({ fotos: f.fotosVisor, indice: i })} aria-label={`Ver foto ${i + 1} de la ficha ${f.ficha}${ft.texto ? `: ${ft.texto}` : ''}`}
+                              className="group block aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary">
+                              <img src={ft.srcPequena} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105 motion-reduce:transition-none" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+                {fotosDeZona && (
+                  <button type="button" onClick={() => abrirPuntoFotos(fotosDeZona)}
+                    className="mt-2 flex min-h-[48px] w-full items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-2 text-left hover:border-primary">
+                    <img src={fotosDeZona.fotos[0]?.srcPequena} alt="" className="h-10 w-14 shrink-0 rounded object-cover bg-slate-200" loading="lazy" />
+                    <span className="min-w-0 flex-1 text-sm"><b className="text-slate-900">Ver fotos del sitio</b><span className="block truncate text-slate-600">{fotosDeZona.titulo} · {fotosDeZona.fotos.length} fotos</span></span>
+                    <Camera size={18} aria-hidden="true" className="shrink-0 text-slate-500" />
+                  </button>
+                )}
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  <button type="button" onClick={() => verZona(seleccion.zona)} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><ZoomIn size={16} aria-hidden="true" /> Acercar</button>
+                  <button type="button" onClick={() => { alternarCodigo(sl.codigo); setSeleccion(null); }} aria-label="Ocultar este tipo de daño" className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><EyeOff size={16} aria-hidden="true" /> Ocultar</button>
+                  <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-2 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar</button>
+                </div>
+                </>}
+              </motion.section>
+            )}
+          </AnimatePresence>
+
+          {/* Fotos del punto tocado (en pantallas anchas, las de lesión van en el panel lateral) */}
+          <AnimatePresence>
+            {puntoSel && !panelLateral && (
+              <motion.section key={puntoSel.id} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={t}
+                aria-label="Fotos del sitio" {...propsHoja()} className={claseHoja}>
+                {asa(hojaMin ? 'Mostrar las fotos' : 'Minimizar para ver el modelo', () => setHojaMin(v => !v))}
+                <div className="flex items-start gap-3">
+                  <span className={`mt-0.5 h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ${movil ? 'hidden' : 'flex'}`} style={{ background: COLOR_FOTO[puntoSel.tipo] }}>
+                    <Camera size={20} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{puntoSel.tipo === 'obra' ? 'Fotos de obra' : puntoSel.tipo === 'lesion' ? `Lesiones · ${puntoSel.items.length} ${puntoSel.items.length === 1 ? 'foto' : 'fotos'}` : 'Registro fotográfico'} · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
+                    <h3 className="text-[17px] font-black leading-tight text-slate-900">{puntoSel.tipo === 'lesion' && puntoSel.lugar ? `${puntoSel.lugar} y alrededores` : puntoSel.cerca ? `Cerca de ${puntoSel.cerca}` : puntoSel.titulo}</h3>
+                    {puntoSel.subtitulo && puntoSel.tipo === 'registro' && <p className="text-sm text-slate-600">{puntoSel.subtitulo}</p>}
+
+                  </div>
+                  {puntoSel.tipo === 'lesion' && (
+                    <button type="button" onClick={compartir} aria-label="Enviar este espacio" className="-mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-primary hover:bg-slate-100"><Share2 size={20} aria-hidden="true" /></button>
+                  )}
+                  <button type="button" onClick={() => setPuntoSel(null)} aria-label="Cerrar" className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
+                </div>
+                {!(movil && hojaMin) && <>
+                {puntoSel.tipo === 'lesion' && <div className="mt-2">{listaDetalle(puntoSel, true)}</div>}
+                <ul className={`mt-3 grid grid-cols-3 gap-1.5 ${puntoSel.tipo === 'lesion' ? 'hidden' : ''}`}>
+                  {puntoSel.fotos.map((f, i) => (
+                    <li key={f.src}>
+                      <button type="button" onClick={() => setVisor({ fotos: puntoSel.fotos, indice: i })} aria-label={`Ver foto ${i + 1} de ${puntoSel.fotos.length}${f.texto ? `: ${f.texto}` : ''}`}
+                        className="group relative block aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary">
+                        <img src={f.srcPequena} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105 motion-reduce:transition-none" />
+                        {f.fecha && <span className="absolute bottom-0 left-0 right-0 bg-black/55 px-1 py-0.5 text-[10px] font-semibold text-white">{f.fecha}</span>}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {puntoSel.tipo !== 'lesion' && <p className="mt-2 text-xs text-slate-500">Toca una foto para verla en grande y leer su descripción.</p>}
+                <div className={`mt-2 grid gap-2 ${puntoSel.tipo === 'lesion' ? 'hidden' : ''} ${(puntoSel.tipo === 'registro' && puedeAbrirFicha()) ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {puntoSel.tipo === 'registro' && puedeAbrirFicha() && (
+                    <button type="button" onClick={() => abrirFicha(puntoSel.ficha)} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><BookOpen size={16} aria-hidden="true" /> Abrir la ficha</button>
+                  )}
+                  <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-2 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar</button>
+                </div>
+                </>}
+              </motion.section>
+            )}
+          </AnimatePresence>
+
+          {/* Lista de daños en el celular: hoja inferior sobre el modelo */}
+          <AnimatePresence>
+            {movil && verLeyenda && !panelLateral && (
+              <motion.section key="leyenda" initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 40 }} transition={t}
+                aria-labelledby="leyenda3d" {...propsHoja(() => setVerLeyenda(false))}
+                className={`${claseHoja} !max-h-[72%] flex flex-col gap-2`}>
+                {asa('Cerrar la lista de daños', () => setVerLeyenda(false))}
+                {leyendaContenido(true)}
+              </motion.section>
+            )}
+          </AnimatePresence>
+
+          {/* Compartir (computador, sin menú nativo) */}
+          <AnimatePresence>
+            {menuCompartir && (
+              <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} transition={t}
+                role="dialog" aria-label="Compartir" className="absolute right-2 top-[76px] z-40 w-[280px] rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl">
+                <div className="mb-1 flex items-center justify-between">
+                  <p className="font-black text-slate-900">Compartir</p>
+                  <button type="button" onClick={() => setMenuCompartir(false)} aria-label="Cerrar" className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={18} aria-hidden="true" /></button>
+                </div>
+                <p className="mb-2 text-sm text-slate-600">{textoCompartir()}</p>
+                <label htmlFor="enlace3d" className="sr-only">Enlace a esta vista</label>
+                <input id="enlace3d" readOnly value={enlace()} onFocus={(e) => e.target.select()}
+                  className="mb-2 w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs text-slate-700" />
+                <button type="button" onClick={copiarEnlace} className="mb-1 flex min-h-[48px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold text-slate-800 hover:bg-slate-100"><Link2 size={18} aria-hidden="true" /> Copiar enlace a esta vista</button>
+                <button type="button" onClick={descargarImagen} className="flex min-h-[48px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold text-slate-800 hover:bg-slate-100"><Download size={18} aria-hidden="true" /> Descargar imagen</button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Aviso breve */}
+          <AnimatePresence>
+            {aviso && (
+              <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={t}
+                className="pointer-events-none absolute inset-x-2 top-[72px] z-50 flex justify-center">
+                <p role="status" className="flex items-center gap-2 rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-lg">
+                  <Check size={16} aria-hidden="true" /> {aviso}
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Ayuda */}
+          <AnimatePresence>
+            {ayuda && (
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reducir ? 0 : 0.15 }}
+                className="absolute inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-2 sm:items-center" onClick={() => setAyuda(false)}>
+                <motion.div role="dialog" aria-modal="true" aria-labelledby="ayuda3d" initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 40, opacity: 0 }} transition={t}
+                  onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl">
+                  <div className="flex items-center justify-between">
+                    <h3 id="ayuda3d" className="text-lg font-black text-slate-900">Cómo usar el modelo</h3>
+                    <button type="button" onClick={() => setAyuda(false)} aria-label="Cerrar ayuda" className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
+                  </div>
+                  <h4 className="mt-2 text-sm font-black uppercase tracking-wide text-slate-500">Moverse</h4>
+                  <ul className="mt-1 grid gap-1 text-[15px] text-slate-700">
+                    <li><b>Computador:</b> arrastra para mover el plano, usa la rueda para acercar hacia donde apuntas y el clic derecho para girar.</li>
+                    <li><b>Celular:</b> un dedo para mover, pellizca para acercar y gira con dos dedos.</li>
+                    <li><b>Caminando:</b> arrastrar es mirar alrededor.</li>
+                  </ul>
+                  <h4 className="mt-3 text-sm font-black uppercase tracking-wide text-slate-500">Botones</h4>
+                  <ul className="mt-1 grid gap-2 text-[15px] text-slate-700">
+                    {[
+                      [Building2, 'Pisos', movil ? 'Botón arriba a la izquierda: tócalo para cambiar de piso (S = sótano). El punto rojo indica que ese piso tiene daños.' : 'A la izquierda. Elige un piso (S = sótano). El punto rojo indica que ese piso tiene daños.'],
+                      ...(movil ? [[Layers, 'Daños', 'Abre la lista de daños del piso, con su explicación, las capas y las fotos.']] : []),
+                      [Rotate3d, 'Afuera', 'El edificio completo, visto desde afuera.'],
+                      [MapIcon, 'Planta', 'Vista desde arriba, como un plano.'],
+                      [Footprints, 'Caminar', 'Entra al piso; usa las flechas de la pantalla o W A S D.'],
+                      [Scissors, 'Cortar', 'Quita lo que está encima para ver el piso por dentro.'],
+                      [ZoomIn, 'Acercar y alejar', 'También con la rueda o pellizcando.'],
+                      [RotateCw, 'Girar', 'Da la vuelta al edificio de a poco.'],
+                      [House, 'Inicio', 'Vuelve a la vista inicial.'],
+                      [Navigation2, 'Brújula', 'La flecha roja apunta al norte; tócala para poner el norte arriba.'],
+                      [Camera, 'Fotos', 'Cámaras azules: registro fotográfico de cada espacio. Rojas: fotos de las fichas de lesión, donde se tomó cada una. Verdes: fotos de obra. Tócalas para ver las fotos.'],
+                      [Share2, 'Compartir', 'Envía una imagen y un enlace que abre esta misma vista, en el mismo punto y desde el mismo ángulo.'],
+                      ...(movil ? [[ChevronDown, 'Detalle abajo', 'Desliza hacia abajo la hoja de fotos o de un daño para ver el modelo; tócala para abrirla de nuevo.']] : []),
+                    ].map(([I, n, d]) => (
+                      <li key={n} className="flex items-start gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"><I size={18} aria-hidden="true" /></span>
+                        <span><b>{n}.</b> {d}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <h4 className="mt-3 text-sm font-black uppercase tracking-wide text-slate-500">Colores</h4>
+                  <p className="mt-1 text-[15px] text-slate-700">Cada mancha de color es un daño marcado en los planos de calificación. Tócala para ver qué es, dónde está y su área. En la lista <b>¿Qué daños hay?</b> puedes leer qué significa cada uno y encenderlo o apagarlo con el ojo.</p>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* ---------- Leyenda ---------- */}
+        <aside className={`rounded-xl border border-slate-200 bg-white p-3 flex-col gap-2 min-h-0 ${movil ? 'hidden' : 'flex'} ${solo ? 'h-full' : 'lg:max-h-[76svh]'}`} aria-labelledby={panelLateral ? 'detalle3d' : 'leyenda3d'}>
+          {panelLateral ? (
+            <motion.div key={puntoSel.id} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={t} className="flex min-h-0 flex-col gap-2">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Fichas de lesión · {meta?.pisos.find(p => p.id === puntoSel.piso)?.nombre}</p>
+                  <h3 id="detalle3d" className="text-lg font-black leading-tight text-slate-900">{puntoSel.lugar ? `${puntoSel.lugar} y alrededores` : puntoSel.cerca ? `Cerca de ${puntoSel.cerca}` : 'Fotos en este punto'}</h3>
+                  <p className="text-sm text-slate-600">{puntoSel.items.length} {puntoSel.items.length === 1 ? 'foto' : 'fotos'}. Cada número está en el modelo donde se tomó la foto.</p>
+                </div>
+                <button type="button" onClick={() => setPuntoSel(null)} aria-label="Cerrar y volver a la lista de daños" className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
+              </div>
+              <div className="min-h-0 overflow-y-auto pr-1">{listaDetalle(puntoSel)}</div>
+              <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar este espacio</button>
+            </motion.div>
+          ) : leyendaContenido(false)}
         </aside>
       </div>
       {visor && <FotoLightbox fotos={visor.fotos} indice={visor.indice} onIndice={(i) => setVisor(v => ({ ...v, indice: i }))} onCerrar={() => setVisor(null)} />}
