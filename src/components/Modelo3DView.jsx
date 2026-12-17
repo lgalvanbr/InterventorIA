@@ -1,34 +1,96 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { Box, Building2, ExternalLink, Eye, EyeOff, Footprints, Layers, Loader2, Scissors, View } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import {
+  ArrowBigDown, ArrowBigUp, Building2, Check, ChevronDown, CircleHelp, Download, Droplets, ExternalLink, Eye, EyeOff,
+  FlaskConical, Footprints, Hammer, HardHat, House, Leaf, Link2, Loader2, Map as MapIcon, Maximize2, Minimize2,
+  Navigation2, RotateCcw, RotateCw, Rotate3d, Scissors, Share2, X, ZoomIn, ZoomOut,
+} from 'lucide-react';
 import { useProject } from '../context/ProjectContext';
+import { DESCRIPCION_AFECTACION, GRUPOS_AFECTACION } from '../data/afectacionesGlosario';
 
 // Modelo 3D del edificio por pisos (GLB generados con scripts/proyectos/pedroa_modelo3d.py) con
-// las afectaciones de los planos de calificación encima, piso por piso. Se navega alrededor
-// (órbita) o por dentro del piso (recorrido con teclas / arrastre).
+// las afectaciones de los planos de calificación encima, piso por piso. Pensado para que alguien
+// sin experiencia en BIM lo entienda: cada control es un símbolo con su nombre y una explicación.
 
-const chip = 'shrink-0 inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-full border text-sm font-semibold whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
-const boton = 'inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg border text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
 const ALTURA_OJOS = 1.6;
 const CORTE_SOBRE_PISO = 1.2;
+const ICONO_GRUPO = { 'Física': Droplets, 'Mecánica': Hammer, 'Química': FlaskConical, 'Biológica': Leaf, 'Alteraciones antrópicas': HardHat };
+const RESORTE = { type: 'spring', stiffness: 420, damping: 34 };
+
 // Cota del piso terminado (nivel arquitectónico del IFC); el zmin de la malla puede quedar muy por debajo
 const nivelDe = (meta, p) => {
   const ns = (meta?.niveles || []).filter(n => n.piso === p.id);
   const n = ns.find(x => /ARQUITECT/i.test(x.nombre)) || ns[ns.length - 1];
   return n ? n.cota : p.zmin;
 };
-
+const etiquetaPiso = (p) => (p.id === 'SOTANO' ? 'S' : p.id.replace(/^P/, ''));
 const reduceMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const tactil = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 const unirUrl = (base, archivo) => new URL(archivo, new URL(base, window.location.href)).toString();
+const m2 = (a) => `${a.toLocaleString('es-CO', { maximumFractionDigits: 1 })} m²`;
+
+// Explicación que aparece al pasar el cursor o al llegar con el teclado
+function Pista({ texto, lado = 'abajo', children }) {
+  const [ver, setVer] = useState(false);
+  const reducir = useReducedMotion();
+  const id = useId();
+  const pos = {
+    abajo: 'top-full mt-2 left-1/2 -translate-x-1/2',
+    arriba: 'bottom-full mb-2 left-1/2 -translate-x-1/2',
+    derecha: 'left-full ml-2 top-1/2 -translate-y-1/2',
+    izquierda: 'right-full mr-2 top-1/2 -translate-y-1/2',
+  }[lado];
+  return (
+    <span className="relative inline-flex"
+      onPointerEnter={(e) => { if (e.pointerType === 'mouse') setVer(true); }}
+      onPointerLeave={() => setVer(false)}
+      onFocus={(e) => { if (e.target.matches?.(':focus-visible')) setVer(true); }}
+      onBlur={() => setVer(false)}>
+      {React.cloneElement(children, { 'aria-describedby': ver ? id : undefined })}
+      <span className={`pointer-events-none absolute z-40 ${pos}`}>
+        <AnimatePresence>
+          {ver && (
+            <motion.span id={id} role="tooltip" initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }}
+              transition={reducir ? { duration: 0 } : RESORTE}
+              className="block w-max max-w-[230px] rounded-lg bg-slate-900 px-3 py-2 text-[13px] font-medium leading-snug text-white shadow-xl">
+              {texto}
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </span>
+    </span>
+  );
+}
+
+// Botón de herramienta: símbolo + nombre corto debajo + explicación al pasar el cursor
+function Herramienta({ icono: Icono, texto, pista, activo = false, deshabilitado = false, onClick, lado = 'abajo', conTexto = true, presionable = false }) {
+  return (
+    <Pista texto={pista} lado={lado}>
+      <button type="button" onClick={deshabilitado ? undefined : onClick} aria-disabled={deshabilitado || undefined}
+        aria-pressed={presionable ? activo : undefined} aria-label={conTexto ? undefined : texto}
+        className={`flex min-h-[48px] min-w-[48px] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary
+          ${activo ? 'bg-primary text-white' : deshabilitado ? 'text-slate-400 cursor-not-allowed' : 'text-slate-700 hover:bg-slate-100'}`}>
+        <Icono size={20} aria-hidden="true" />
+        {conTexto && <span className="text-[11px] font-bold leading-none">{texto}</span>}
+      </button>
+    </Pista>
+  );
+}
 
 export default function Modelo3DView() {
   const project = useProject();
   const cfg = project?.modelo3d || {};
+  const reducir = useReducedMotion();
+  const contenedor = useRef(null);
   const montaje = useRef(null);
-  const motor = useRef(null); // { renderer, scene, camera, controls, pisos: Map, afect: Group, plano }
+  const brujula = useRef(null);
+  const etiquetaHover = useRef(null);
+  const motor = useRef(null);
+  const enlaceInicial = useRef(null);
   const [meta, setMeta] = useState(null);
   const [afect, setAfect] = useState(null);
   const [error, setError] = useState('');
@@ -38,7 +100,14 @@ export default function Modelo3DView() {
   const [modo, setModo] = useState('orbita'); // 'orbita' | 'recorrido'
   const [verAfect, setVerAfect] = useState(true);
   const [codigosOff, setCodigosOff] = useState(() => new Set());
-  const [seleccion, setSeleccion] = useState(null); // afectación tocada
+  const [seleccion, setSeleccion] = useState(null); // { zona, idx, piso }
+  const [hover, setHover] = useState(null); // código bajo el cursor
+  const [abierto, setAbierto] = useState(null); // código con la explicación desplegada en la leyenda
+  const [ayuda, setAyuda] = useState(false);
+  const [pantallaCompleta, setPantallaCompleta] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [menuCompartir, setMenuCompartir] = useState(false);
+  const [verPista, setVerPista] = useState(() => { try { return localStorage.getItem('modelo3d_pista_vista') !== '1'; } catch { return true; } });
 
   // ---------- Datos ----------
   useEffect(() => {
@@ -50,6 +119,12 @@ export default function Modelo3DView() {
     }
   }, [cfg.url, cfg.afectaciones]);
 
+  // Enlace compartido: ?piso=P1&zona=123
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    enlaceInicial.current = { piso: q.get('piso'), zona: q.get('zona') };
+  }, []);
+
   // ---------- Escena ----------
   useEffect(() => {
     const el = montaje.current;
@@ -60,8 +135,9 @@ export default function Modelo3DView() {
     renderer.localClippingEnabled = true;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     el.appendChild(renderer.domElement);
-    renderer.domElement.setAttribute('aria-label', 'Modelo 3D del edificio');
+    renderer.domElement.setAttribute('aria-label', 'Modelo 3D del edificio. Arrastra para girar, pellizca o usa la rueda para acercar.');
     renderer.domElement.setAttribute('role', 'img');
+    renderer.domElement.style.touchAction = 'none';
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#eef1f5');
@@ -75,8 +151,7 @@ export default function Modelo3DView() {
     const centro = new THREE.Vector3((bb[0] + bb[2]) / 2, bb[4] / 2, -(bb[1] + bb[3]) / 2);
     const radio = Math.hypot(bb[2] - bb[0], bb[3] - bb[1], bb[4]) / 2;
 
-    // El IFC viene con z arriba (raiz lo pasa a y arriba) y orientado al norte real: el pivote lo
-    // gira sobre su centro para que quede alineado con los planos (config.modelo3d.giroGrados)
+    // El IFC viene en coordenadas del sitio (y = norte): el pivote lo gira para alinearlo con los planos
     const giro = THREE.MathUtils.degToRad(Number(cfg.giroGrados) || 0);
     const pivote = new THREE.Group();
     pivote.position.copy(centro);
@@ -90,25 +165,26 @@ export default function Modelo3DView() {
     desplaza.add(raiz);
     const afectGrupo = new THREE.Group();
     raiz.add(afectGrupo);
-    // Punto del modelo (x, y en planta, z arriba) en coordenadas de la escena
-    const aMundo = (x, y, z) => new THREE.Vector3(x, z, -y).sub(centro).applyAxisAngle(new THREE.Vector3(0, 1, 0), giro).add(centro);
+    const ejeY = new THREE.Vector3(0, 1, 0);
+    const aMundo = (x, y, z) => new THREE.Vector3(x, z, -y).sub(centro).applyAxisAngle(ejeY, giro).add(centro);
+    const norte = new THREE.Vector3(0, 0, -1).applyAxisAngle(ejeY, giro);
 
     const camera = new THREE.PerspectiveCamera(50, el.clientWidth / el.clientHeight, 0.1, 5000);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !reduceMotion();
     controls.dampingFactor = 0.08;
-
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     camera.position.set(centro.x + radio * 1.3, centro.y + radio * 0.9, centro.z + radio * 1.3);
     controls.target.copy(centro);
     controls.update();
 
     const plano = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6); // corte horizontal (y arriba)
     const pisos = new Map();
-    motor.current = { renderer, scene, camera, controls, pisos, afect: afectGrupo, raiz, plano, centro, radio, bb, aMundo };
-    if (import.meta.env.DEV) window.__modelo3d = motor.current; // depuración local
+    const teclas = new Set();
+    const m = { renderer, scene, camera, controls, pisos, afect: afectGrupo, raiz, plano, centro, radio, bb, aMundo, norte, teclas, vuelo: null };
+    motor.current = m;
+    if (import.meta.env.DEV) window.__modelo3d = m; // depuración local
 
-    // Carga de los pisos, de abajo hacia arriba
-    // Los GLB vienen simplificados y comprimidos con gltfpack (meshopt)
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     setProgreso({ cargados: 0, total: meta.pisos.length });
     let vivo = true;
@@ -119,7 +195,6 @@ export default function Modelo3DView() {
           if (!vivo) return;
           gltf.scene.traverse(o => {
             if (!o.isMesh) return;
-            // Color por vértice si lo trae; si no, el color del material de la categoría
             const conColor = !!o.geometry.attributes.color;
             if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
             const base = o.material?.color ? o.material.color.clone() : new THREE.Color('#d9d6d0');
@@ -134,37 +209,67 @@ export default function Modelo3DView() {
       }
     })();
 
-    // Recorrido con teclado (W A S D / flechas; Q E bajar y subir)
-    const teclas = new Set();
-    const abajo = (e) => { if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) && document.activeElement === renderer.domElement) { teclas.add(e.code); e.preventDefault(); } };
+    // Caminar con teclado (W A S D / flechas; Q E bajar y subir) o con los botones en pantalla
+    const CODIGOS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    const abajo = (e) => { if (CODIGOS.includes(e.code) && document.activeElement === renderer.domElement) { teclas.add(e.code); e.preventDefault(); } };
     const arriba = (e) => teclas.delete(e.code);
     renderer.domElement.tabIndex = 0;
     window.addEventListener('keydown', abajo);
     window.addEventListener('keyup', arriba);
 
     const reloj = new THREE.Clock();
+    const frente = new THREE.Vector3();
+    const lado = new THREE.Vector3();
     let raf;
+    let anguloPrevio = 999;
     const animar = () => {
       const dt = Math.min(reloj.getDelta(), 0.1);
+      // Vuelo suave de la cámara entre vistas
+      if (m.vuelo) {
+        const v = m.vuelo;
+        const k = Math.min((performance.now() - v.inicio) / v.dur, 1);
+        const e = 1 - (1 - k) ** 3;
+        camera.position.lerpVectors(v.p0, v.p1, e);
+        controls.target.lerpVectors(v.t0, v.t1, e);
+        if (k >= 1) m.vuelo = null;
+      }
       if (teclas.size) {
-        const v = 4 * dt * (teclas.has('ShiftLeft') ? 3 : 1);
-        const frente = new THREE.Vector3();
         camera.getWorldDirection(frente);
         frente.y = 0;
         frente.normalize();
-        const lado = new THREE.Vector3().crossVectors(frente, camera.up).normalize();
+        lado.crossVectors(frente, camera.up).normalize();
         const mov = new THREE.Vector3();
-        if (teclas.has('KeyW') || teclas.has('ArrowUp')) mov.add(frente);
-        if (teclas.has('KeyS') || teclas.has('ArrowDown')) mov.sub(frente);
+        const vel = 4 * dt;
+        if (teclas.has('KeyW') || teclas.has('ArrowUp') || teclas.has('Avanzar')) mov.add(frente);
+        if (teclas.has('KeyS') || teclas.has('ArrowDown') || teclas.has('Retroceder')) mov.sub(frente);
         if (teclas.has('KeyD') || teclas.has('ArrowRight')) mov.add(lado);
         if (teclas.has('KeyA') || teclas.has('ArrowLeft')) mov.sub(lado);
         if (teclas.has('KeyE')) mov.y += 1;
         if (teclas.has('KeyQ')) mov.y -= 1;
-        mov.multiplyScalar(v);
+        mov.multiplyScalar(vel);
         camera.position.add(mov);
         controls.target.add(mov);
+        // Girar en el sitio (botones de la cruceta)
+        const giroK = (teclas.has('GirarIzq') ? 1 : 0) - (teclas.has('GirarDer') ? 1 : 0);
+        if (giroK) {
+          const t = controls.target.clone().sub(camera.position).applyAxisAngle(ejeY, giroK * 1.2 * dt);
+          controls.target.copy(camera.position).add(t);
+        }
       }
       controls.update();
+      // Brújula: dónde queda el norte respecto a la pantalla
+      if (brujula.current) {
+        camera.getWorldDirection(frente);
+        frente.y = 0;
+        if (frente.lengthSq() < 1e-6) frente.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0);
+        frente.normalize();
+        lado.crossVectors(frente, ejeY).normalize();
+        const ang = THREE.MathUtils.radToDeg(Math.atan2(norte.dot(lado), norte.dot(frente)));
+        if (Math.abs(ang - anguloPrevio) > 0.5) {
+          brujula.current.style.transform = `rotate(${ang}deg)`;
+          anguloPrevio = ang;
+        }
+      }
       renderer.render(scene, camera);
       raf = requestAnimationFrame(animar);
     };
@@ -184,34 +289,35 @@ export default function Modelo3DView() {
       window.removeEventListener('keydown', abajo);
       window.removeEventListener('keyup', arriba);
       controls.dispose();
-      scene.traverse(o => { o.geometry?.dispose?.(); if (o.material) [].concat(o.material).forEach(m => m.dispose()); });
+      scene.traverse(o => { o.geometry?.dispose?.(); if (o.material) [].concat(o.material).forEach(x => x.dispose()); });
       renderer.dispose();
       renderer.domElement.remove();
       motor.current = null;
     };
-  }, [meta, cfg.url]);
+  }, [meta, cfg.url, cfg.giroGrados]);
 
   // ---------- Afectaciones (polígonos por piso, en metros locales del modelo) ----------
   const codigos = useMemo(() => afect?.leyenda || [], [afect]);
+  const infoCodigo = useCallback((c) => codigos.find(l => l.codigo === c) || { codigo: c, nombre: c, color: '#e11d48', grupo: '' }, [codigos]);
   useEffect(() => {
     const m = motor.current;
     if (!m || !afect) return;
     m.afect.clear();
-    for (const z of afect.zonas || []) {
+    (afect.zonas || []).forEach((z, idx) => {
       const piso = meta?.pisos.find(p => p.id === z.piso);
-      if (!piso || !z.puntos?.length) continue;
+      if (!piso || !z.puntos?.length) return;
       const forma = new THREE.Shape(z.puntos.map(([x, y]) => new THREE.Vector2(x, y)));
       (z.huecos || []).forEach(h => forma.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y)))));
       const color = afect.leyenda?.find(l => l.codigo === z.codigo)?.color || '#e11d48';
       const malla = new THREE.Mesh(new THREE.ShapeGeometry(forma), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }));
       malla.position.z = (z.cota ?? nivelDe(meta, piso)) + 0.06;
       malla.renderOrder = 2;
-      malla.userData = { zona: z, piso: piso.nombre };
+      malla.userData = { zona: z, idx, piso: piso.nombre, cota: malla.position.z };
       m.afect.add(malla);
-    }
-  }, [afect, meta, progreso.cargados]);
+    });
+  }, [afect, meta, progreso.total]);
 
-  // ---------- Visibilidad por piso, corte y filtros ----------
+  // ---------- Visibilidad por piso, corte, filtros y resaltado ----------
   useEffect(() => {
     const m = motor.current;
     if (!m || !meta) return;
@@ -235,153 +341,610 @@ export default function Modelo3DView() {
       const z = o.userData.zona;
       const i = meta.pisos.findIndex(p => p.id === z.piso);
       o.visible = verAfect && !codigosOff.has(z.codigo) && (pisoSel === 'TODOS' || i === idx);
+      const elegido = seleccion?.idx === o.userData.idx;
+      const mismo = hover && z.codigo === hover;
+      o.material.opacity = elegido ? 0.95 : seleccion ? 0.3 : mismo ? 0.85 : 0.6;
     });
-  }, [pisoSel, corte, verAfect, codigosOff, meta, progreso.cargados, afect]);
+  }, [pisoSel, corte, verAfect, codigosOff, meta, progreso.cargados, afect, seleccion, hover]);
 
   // ---------- Cámara ----------
-  const irA = (vista) => {
+  const volarA = useCallback((pos, target, dur = 700) => {
+    const m = motor.current;
+    if (!m) return;
+    if (reduceMotion()) {
+      m.camera.position.copy(pos);
+      m.controls.target.copy(target);
+      m.vuelo = null;
+    } else {
+      m.vuelo = { p0: m.camera.position.clone(), t0: m.controls.target.clone(), p1: pos.clone(), t1: target.clone(), inicio: performance.now(), dur };
+    }
+  }, []);
+
+  const irA = useCallback((vista, pisoId = pisoSel) => {
     const m = motor.current;
     if (!m || !meta) return;
-    const sel = meta.pisos.find(p => p.id === pisoSel);
+    const sel = meta.pisos.find(p => p.id === pisoId);
     const b = sel ? sel.bbox : m.bb;
     const y0 = sel ? nivelDe(meta, sel) : 0;
     const c = m.aMundo((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, y0);
+    const r = Math.max(Math.hypot(b[2] - b[0], b[3] - b[1]) / 2, 10);
+    m.teclas.clear();
     if (vista === 'planta') {
-      m.camera.position.set(c.x, y0 + m.radio * 1.6, c.z + 0.01);
-      m.controls.target.set(c.x, y0, c.z);
+      volarA(new THREE.Vector3(c.x, y0 + (sel ? r * 2.1 : m.radio * 1.8), c.z + 0.01), c);
       setModo('orbita');
     } else if (vista === 'recorrido') {
       // Dentro del piso, a la altura de los ojos y sin corte (si no, los muros se ven cortados)
-      m.camera.position.set(c.x, y0 + ALTURA_OJOS, c.z + 6);
-      m.controls.target.set(c.x, y0 + ALTURA_OJOS, c.z);
+      volarA(new THREE.Vector3(c.x, y0 + ALTURA_OJOS, c.z + 6), new THREE.Vector3(c.x, y0 + ALTURA_OJOS, c.z));
       setCorte(false);
       setModo('recorrido');
-      m.renderer.domElement.focus();
+      m.renderer.domElement.focus({ preventScroll: true });
+    } else if (vista === 'piso' && sel) {
+      // Vista inclinada del piso elegido
+      volarA(new THREE.Vector3(c.x + r * 0.85, y0 + r * 1.1, c.z + r * 0.85), c);
+      setModo('orbita');
     } else {
-      m.camera.position.set(m.centro.x + m.radio * 1.3, m.centro.y + m.radio * 0.9, m.centro.z + m.radio * 1.3);
-      m.controls.target.copy(m.centro);
+      volarA(new THREE.Vector3(m.centro.x + m.radio * 1.3, m.centro.y + m.radio * 0.9, m.centro.z + m.radio * 1.3), m.centro);
       setModo('orbita');
     }
-    m.controls.update();
+  }, [meta, pisoSel, volarA]);
+
+  const elegirPiso = (id) => {
+    setPisoSel(id);
+    setSeleccion(null);
+    if (id !== 'TODOS') setCorte(true);
+    irA(id === 'TODOS' ? 'exterior' : 'piso', id);
   };
+
+  const acercar = (f) => {
+    const m = motor.current;
+    if (!m) return;
+    const off = m.camera.position.clone().sub(m.controls.target).multiplyScalar(f);
+    volarA(m.controls.target.clone().add(off), m.controls.target.clone(), 260);
+  };
+  const rotar = (grados) => {
+    const m = motor.current;
+    if (!m) return;
+    const off = m.camera.position.clone().sub(m.controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(grados));
+    volarA(m.controls.target.clone().add(off), m.controls.target.clone(), 350);
+  };
+  const alNorte = () => {
+    const m = motor.current;
+    if (!m) return;
+    const off = m.camera.position.clone().sub(m.controls.target);
+    const h = Math.hypot(off.x, off.z) || 0.01;
+    volarA(new THREE.Vector3(m.controls.target.x - m.norte.x * h, m.camera.position.y, m.controls.target.z - m.norte.z * h), m.controls.target.clone(), 500);
+  };
+
+  // Llevar la cámara a una zona (enlace compartido o "Ver de cerca")
+  const verZona = useCallback((zona) => {
+    const m = motor.current;
+    if (!m || !zona?.puntos?.length) return;
+    const xs = zona.puntos.map(p => p[0]);
+    const ys = zona.puntos.map(p => p[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const piso = meta?.pisos.find(p => p.id === zona.piso);
+    const z0 = zona.cota ?? (piso ? nivelDe(meta, piso) : 0);
+    const c = m.aMundo(cx, cy, z0);
+    const r = Math.max(Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)), 6);
+    volarA(new THREE.Vector3(c.x + r * 0.9, z0 + r * 1.4, c.z + r * 0.9), c, 900);
+    setModo('orbita');
+  }, [meta, volarA]);
+
+  // Abrir lo que trae el enlace compartido, una vez cargado
+  useEffect(() => {
+    const e = enlaceInicial.current;
+    if (!e || !meta || !afect || !motor.current) return;
+    enlaceInicial.current = null;
+    if (e.piso && meta.pisos.some(p => p.id === e.piso)) {
+      setPisoSel(e.piso);
+      setCorte(true);
+    }
+    const idx = e.zona ? Number(e.zona) : NaN;
+    const zona = Number.isInteger(idx) ? afect.zonas?.[idx] : null;
+    if (zona) {
+      setPisoSel(zona.piso);
+      setSeleccion({ zona, idx, piso: meta.pisos.find(p => p.id === zona.piso)?.nombre || zona.piso });
+      setTimeout(() => verZona(zona), 300);
+    } else if (e.piso) {
+      setTimeout(() => irA('piso', e.piso), 300);
+    }
+  }, [meta, afect, progreso.total, verZona, irA]);
 
   useEffect(() => {
     const m = motor.current;
     if (!m) return;
-    // En recorrido la órbita gira en el sitio (como mirar alrededor)
     m.controls.rotateSpeed = modo === 'recorrido' ? 0.35 : 1;
-    m.controls.minDistance = modo === 'recorrido' ? 0.5 : 0.5;
   }, [modo]);
 
-  // Tocar una afectación muestra qué es
+  // Tocar una afectación muestra qué es; con el ratón, pasar por encima muestra el nombre
   useEffect(() => {
     const m = motor.current;
     if (!m) return undefined;
     const ray = new THREE.Raycaster();
-    const tocar = (e) => {
-      const r = m.renderer.domElement.getBoundingClientRect();
+    const el = m.renderer.domElement;
+    const golpe = (e) => {
+      const r = el.getBoundingClientRect();
       const p = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(p, m.camera);
-      const hit = ray.intersectObjects(m.afect.children.filter(o => o.visible), false)[0];
-      setSeleccion(hit ? hit.object.userData : null);
+      return ray.intersectObjects(m.afect.children.filter(o => o.visible), false)[0];
     };
-    const el = m.renderer.domElement;
     let t0 = 0;
-    const down = () => { t0 = performance.now(); };
-    const up = (e) => { if (performance.now() - t0 < 250) tocar(e); };
+    let x0 = 0;
+    let y0 = 0;
+    const down = (e) => { t0 = performance.now(); x0 = e.clientX; y0 = e.clientY; };
+    const up = (e) => {
+      if (performance.now() - t0 > 300 || Math.hypot(e.clientX - x0, e.clientY - y0) > 8) return;
+      const hit = golpe(e);
+      setSeleccion(hit ? { zona: hit.object.userData.zona, idx: hit.object.userData.idx, piso: hit.object.userData.piso } : null);
+    };
+    let pendiente = false;
+    let previo = null;
+    const mover = (e) => {
+      if (e.pointerType !== 'mouse' || e.buttons || pendiente) return;
+      pendiente = true;
+      requestAnimationFrame(() => {
+        pendiente = false;
+        const hit = golpe(e);
+        const cod = hit ? hit.object.userData.zona.codigo : null;
+        el.style.cursor = hit ? 'pointer' : '';
+        if (etiquetaHover.current && hit) {
+          const r = el.getBoundingClientRect();
+          etiquetaHover.current.style.transform = `translate(${e.clientX - r.left + 14}px, ${e.clientY - r.top + 14}px)`;
+        }
+        if (cod !== previo) { previo = cod; setHover(cod); }
+      });
+    };
+    const salir = () => { previo = null; setHover(null); };
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointerup', up);
-    return () => { el.removeEventListener('pointerdown', down); el.removeEventListener('pointerup', up); };
+    el.addEventListener('pointermove', mover);
+    el.addEventListener('pointerleave', salir);
+    return () => {
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointermove', mover);
+      el.removeEventListener('pointerleave', salir);
+    };
   }, [meta, progreso.total]);
+
+  // Escape cierra paneles; la pantalla completa bloquea el desplazamiento de la página
+  useEffect(() => {
+    const tecla = (e) => {
+      if (e.key !== 'Escape') return;
+      if (ayuda) setAyuda(false);
+      else if (menuCompartir) setMenuCompartir(false);
+      else if (seleccion) setSeleccion(null);
+      else if (pantallaCompleta) setPantallaCompleta(false);
+    };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  }, [ayuda, menuCompartir, seleccion, pantallaCompleta]);
+  useEffect(() => {
+    if (!pantallaCompleta) return undefined;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [pantallaCompleta]);
+
+  useEffect(() => {
+    if (!aviso) return undefined;
+    const t = setTimeout(() => setAviso(''), 3200);
+    return () => clearTimeout(t);
+  }, [aviso]);
+
+  // ---------- Compartir ----------
+  const enlace = () => {
+    const u = new URL(window.location.origin + window.location.pathname);
+    const p = new URLSearchParams(window.location.search).get('p') || project?.id;
+    if (p) u.searchParams.set('p', p);
+    u.searchParams.set('view', 'modelo3d');
+    if (seleccion) u.searchParams.set('zona', String(seleccion.idx));
+    else if (pisoSel !== 'TODOS') u.searchParams.set('piso', pisoSel);
+    return u.toString();
+  };
+  const textoCompartir = () => {
+    const nombre = meta?.pisos.find(p => p.id === pisoSel)?.nombre;
+    if (seleccion) {
+      const l = infoCodigo(seleccion.zona.codigo);
+      return `${l.codigo} · ${l.nombre} — ${seleccion.piso}${seleccion.zona.area ? `, ${m2(seleccion.zona.area)}` : ''}`;
+    }
+    return `Modelo 3D con afectaciones${nombre ? ` — ${nombre}` : ''}`;
+  };
+  const imagen = () => new Promise((res) => {
+    const m = motor.current;
+    if (!m) { res(null); return; }
+    m.renderer.render(m.scene, m.camera); // el búfer se lee justo después de dibujar
+    m.renderer.domElement.toBlob(b => res(b), 'image/png');
+  });
+  const compartir = async () => {
+    const url = enlace();
+    const titulo = `${project?.name || 'Proyecto'} · Modelo 3D`;
+    const texto = textoCompartir();
+    if (navigator.share) {
+      try {
+        const b = await imagen();
+        const archivo = b ? new File([b], 'modelo3d.png', { type: 'image/png' }) : null;
+        if (archivo && navigator.canShare?.({ files: [archivo] })) await navigator.share({ title: titulo, text: `${texto}\n${url}`, files: [archivo] });
+        else await navigator.share({ title: titulo, text: texto, url });
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+      }
+    }
+    setMenuCompartir(true);
+  };
+  const copiarEnlace = async () => {
+    const url = enlace();
+    try {
+      await navigator.clipboard.writeText(`${textoCompartir()}\n${url}`);
+      setAviso('Enlace copiado. Pégalo en WhatsApp o en un correo.');
+      setMenuCompartir(false);
+    } catch {
+      // Sin permiso de portapapeles: el enlace queda seleccionado en el cuadro para copiarlo a mano
+      const campo = document.getElementById('enlace3d');
+      campo?.focus();
+      campo?.select();
+    }
+  };
+  const descargarImagen = async () => {
+    const b = await imagen();
+    if (!b) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = `modelo3d_${seleccion ? seleccion.zona.codigo : pisoSel}.png`.replace(/\s+/g, '_');
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    setMenuCompartir(false);
+    setAviso('Imagen descargada.');
+  };
+
+  const cerrarPista = () => {
+    setVerPista(false);
+    try { localStorage.setItem('modelo3d_pista_vista', '1'); } catch { /* sin almacenamiento */ }
+  };
+
+  // ---------- Leyenda ----------
+  const conteos = useMemo(() => {
+    const c = {};
+    (afect?.zonas || []).forEach(z => { if (pisoSel === 'TODOS' || z.piso === pisoSel) { const k = z.codigo; c[k] = c[k] || { n: 0, area: 0 }; c[k].n += 1; c[k].area += z.area || 0; } });
+    return c;
+  }, [afect, pisoSel]);
+  const grupos = useMemo(() => {
+    const g = [];
+    codigos.filter(l => conteos[l.codigo]).forEach(l => {
+      let x = g.find(y => y.grupo === l.grupo);
+      if (!x) { x = { grupo: l.grupo, items: [] }; g.push(x); }
+      x.items.push(l);
+    });
+    return g;
+  }, [codigos, conteos]);
+  const alternarCodigo = (c) => setCodigosOff(s => { const t = new Set(s); if (t.has(c)) t.delete(c); else t.add(c); return t; });
 
   if (!cfg.url) return <div className="p-6 text-slate-600">Este proyecto no tiene modelo 3D.</div>;
 
   const cargando = progreso.total > 0 && progreso.cargados < progreso.total;
-  const leyendaUsada = codigos.filter(l => (afect?.zonas || []).some(z => z.codigo === l.codigo && (pisoSel === 'TODOS' || z.piso === pisoSel)));
+  const pisosBoton = (meta?.pisos || []).filter(p => p.id !== 'OTROS').slice().reverse();
+  const pisoNombre = pisoSel === 'TODOS' ? 'Todo el edificio' : meta?.pisos.find(p => p.id === pisoSel)?.nombre;
+  const hl = hover ? infoCodigo(hover) : null;
+  const sl = seleccion ? infoCodigo(seleccion.zona.codigo) : null;
+  const IconoSel = sl ? ICONO_GRUPO[sl.grupo] || Droplets : null;
+  const t = reducir ? { duration: 0 } : RESORTE;
+  const pad = (codigo) => ({
+    onPointerDown: (e) => { e.preventDefault(); motor.current?.teclas.add(codigo); },
+    onPointerUp: () => motor.current?.teclas.delete(codigo),
+    onPointerLeave: () => motor.current?.teclas.delete(codigo),
+    onPointerCancel: () => motor.current?.teclas.delete(codigo),
+    onContextMenu: (e) => e.preventDefault(),
+  });
+  const barra = 'rounded-xl border border-slate-200 bg-white/95 shadow-md backdrop-blur';
 
   return (
     <div className="flex-1 p-3 md:p-6 flex flex-col gap-3 max-w-[1600px] mx-auto w-full">
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-2">
-        <div>
+      <header className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
           <h2 className="text-xl md:text-2xl font-black font-headline tracking-tight text-slate-900">Modelo 3D y afectaciones</h2>
-          <p className="text-sm text-slate-600">{meta ? `${meta.fuente} · ${meta.pisos.length} pisos` : 'Cargando…'}{afect ? ` · ${afect.zonas?.length || 0} zonas de afectación` : ' · afectaciones pendientes de exportar de Revit'}</p>
+          <p className="text-sm md:text-base text-slate-600">
+            Elige un piso, gira el edificio y toca una mancha de color para saber qué daño es.
+          </p>
         </div>
-        {cfg.trimbleUrl && (
-          <a href={cfg.trimbleUrl} target="_blank" rel="noopener noreferrer" className={`${boton} border-slate-300 bg-white text-slate-700 hover:border-primary`}>
-            <ExternalLink size={16} aria-hidden="true" /> Abrir en Trimble Connect
-          </a>
-        )}
+        <div className="flex gap-2">
+          <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-white shadow-sm hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <Share2 size={18} aria-hidden="true" /> Compartir
+          </button>
+          {cfg.trimbleUrl && (
+            <a href={cfg.trimbleUrl} target="_blank" rel="noopener noreferrer" aria-label="Abrir en Trimble Connect"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+              <ExternalLink size={18} aria-hidden="true" /> <span className="hidden sm:inline">Trimble Connect</span>
+            </a>
+          )}
+        </div>
       </header>
 
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
 
-      {/* Pisos */}
-      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1" role="group" aria-label="Piso">
-        {[{ id: 'TODOS', nombre: 'Todo el edificio' }, ...(meta?.pisos || [])].map(p => (
-          <button key={p.id} type="button" aria-pressed={pisoSel === p.id} onClick={() => { setPisoSel(p.id); setSeleccion(null); }}
-            className={`${chip} ${pisoSel === p.id ? 'bg-primary text-white border-primary' : 'bg-white text-slate-700 border-slate-300 hover:border-primary'}`}>
-            {p.id === 'TODOS' ? <Building2 size={16} aria-hidden="true" /> : <Layers size={16} aria-hidden="true" />} {p.nombre}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-3 min-h-0">
-        <div className="relative rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[62svh] lg:h-[72svh]">
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-3 min-h-0">
+        {/* ---------- Visor ---------- */}
+        <div ref={contenedor}
+          className={pantallaCompleta
+            ? 'fixed inset-0 z-[60] bg-slate-100'
+            : 'relative rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[72svh] min-h-[420px] lg:h-[76svh]'}>
           <div ref={montaje} className="absolute inset-0" />
+
+          {/* Pisos, como un ascensor: arriba la cubierta, abajo el sótano */}
+          <nav aria-label="Pisos" className={`absolute left-2 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-0.5 p-1 ${barra}`}>
+            <span className="px-1 pb-0.5 text-[11px] font-black uppercase tracking-wide text-slate-500">Pisos</span>
+            <Pista texto="Ver todo el edificio" lado="derecha">
+              <button type="button" onClick={() => elegirPiso('TODOS')} aria-pressed={pisoSel === 'TODOS'} aria-label="Todo el edificio"
+                className={`flex h-11 w-11 items-center justify-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === 'TODOS' ? 'bg-primary text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+                <Building2 size={20} aria-hidden="true" />
+              </button>
+            </Pista>
+            {pisosBoton.map(p => {
+              const n = (afect?.zonas || []).filter(z => z.piso === p.id).length;
+              return (
+                <Pista key={p.id} texto={`${p.nombre}${n ? ` · ${n} zonas con daños` : ''}`} lado="derecha">
+                  <button type="button" onClick={() => elegirPiso(p.id)} aria-pressed={pisoSel === p.id} aria-label={p.nombre}
+                    className={`relative flex h-11 w-11 items-center justify-center rounded-lg text-base font-black tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === p.id ? 'bg-primary text-white' : 'text-slate-800 hover:bg-slate-100'}`}>
+                    {etiquetaPiso(p)}
+                    {n > 0 && <span className={`absolute right-1 top-1 h-2 w-2 rounded-full ${pisoSel === p.id ? 'bg-white' : 'bg-rose-500'}`} aria-hidden="true" />}
+                  </button>
+                </Pista>
+              );
+            })}
+          </nav>
+
+          {/* Vistas */}
+          <div role="toolbar" aria-label="Vistas" className={`absolute right-2 top-2 z-20 flex gap-0.5 p-1 ${barra}`}>
+            <Herramienta icono={Rotate3d} texto="Afuera" pista="Ver el edificio completo desde afuera" activo={modo === 'orbita' && pisoSel === 'TODOS'} onClick={() => { setPisoSel('TODOS'); setSeleccion(null); irA('exterior', 'TODOS'); }} />
+            <Herramienta icono={MapIcon} texto="Planta" pista="Mirar desde arriba, como un plano" onClick={() => irA('planta')} />
+            <Herramienta icono={Footprints} texto="Caminar" pista={pisoSel === 'TODOS' ? 'Primero elige un piso para caminar por dentro' : 'Entrar al piso y caminar por dentro'} activo={modo === 'recorrido'} deshabilitado={pisoSel === 'TODOS'} presionable onClick={() => irA('recorrido')} />
+            <Herramienta icono={Scissors} texto="Cortar" pista={pisoSel === 'TODOS' ? 'Primero elige un piso para cortarlo' : 'Quitar el techo para ver el piso por dentro (corte a 1,2 m)'} activo={pisoSel !== 'TODOS' && corte} deshabilitado={pisoSel === 'TODOS'} presionable onClick={() => setCorte(c => !c)} />
+            <span className="mx-0.5 w-px self-stretch bg-slate-200" aria-hidden="true" />
+            <Herramienta icono={CircleHelp} texto="Ayuda" pista="Cómo moverse y qué significa cada símbolo" onClick={() => setAyuda(true)} />
+          </div>
+
+          {/* Navegación: zoom, girar, inicio, brújula, pantalla completa */}
+          <div role="toolbar" aria-label="Navegación" className={`absolute right-2 bottom-2 z-20 flex flex-col gap-0.5 p-1 ${barra}`}>
+            <Herramienta icono={ZoomIn} texto="Acercar" pista="Acercar" conTexto={false} lado="izquierda" onClick={() => acercar(0.7)} />
+            <Herramienta icono={ZoomOut} texto="Alejar" pista="Alejar" conTexto={false} lado="izquierda" onClick={() => acercar(1.4)} />
+            <Herramienta icono={RotateCcw} texto="Girar a la izquierda" pista="Girar a la izquierda" conTexto={false} lado="izquierda" onClick={() => rotar(-30)} />
+            <Herramienta icono={RotateCw} texto="Girar a la derecha" pista="Girar a la derecha" conTexto={false} lado="izquierda" onClick={() => rotar(30)} />
+            <Herramienta icono={House} texto="Volver al inicio" pista="Volver a la vista inicial" conTexto={false} lado="izquierda" onClick={() => elegirPiso('TODOS')} />
+            <Pista texto="Brújula: la flecha roja apunta al norte. Tócala para poner el norte arriba." lado="izquierda">
+              <button type="button" onClick={alNorte} aria-label="Poner el norte arriba" className="relative flex h-12 w-12 items-center justify-center rounded-lg hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                <span ref={brujula} className="flex flex-col items-center will-change-transform" aria-hidden="true">
+                  <span className="text-[10px] font-black leading-none text-rose-600">N</span>
+                  <Navigation2 size={18} className="fill-rose-600 text-rose-600" />
+                </span>
+              </button>
+            </Pista>
+            {pantallaCompleta && <Herramienta icono={Share2} texto="Compartir" pista="Compartir una imagen y el enlace a esta vista" conTexto={false} lado="izquierda" onClick={compartir} />}
+            <Herramienta icono={pantallaCompleta ? Minimize2 : Maximize2} texto={pantallaCompleta ? 'Salir de pantalla completa' : 'Pantalla completa'} pista={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa'} conTexto={false} lado="izquierda" onClick={() => setPantallaCompleta(v => !v)} />
+          </div>
+
+          {/* Piso actual y carga */}
+          <div className="pointer-events-none absolute left-1/2 top-[72px] z-10 -translate-x-1/2 sm:left-16 sm:top-2 sm:translate-x-0">
+            <span className="rounded-full bg-slate-900/80 px-3 py-1.5 text-sm font-bold text-white shadow">{pisoNombre}</span>
+          </div>
           {cargando && (
-            <div className="absolute top-3 left-3 rounded-lg bg-white/90 px-3 py-2 text-sm text-slate-700 shadow flex items-center gap-2" role="status">
+            <div className="absolute left-1/2 top-[112px] z-10 -translate-x-1/2 rounded-lg bg-white/95 px-3 py-2 text-sm text-slate-700 shadow flex items-center gap-2 sm:top-12 sm:left-16 sm:translate-x-0" role="status">
               <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> Cargando pisos {progreso.cargados}/{progreso.total}
             </div>
           )}
-          {/* Vistas y herramientas */}
-          <div className="absolute bottom-3 left-3 right-3 flex flex-wrap gap-2 justify-center">
-            <button type="button" onClick={() => irA('exterior')} className={`${boton} bg-white/95 border-slate-300 text-slate-700`}><Box size={16} aria-hidden="true" /> Exterior</button>
-            <button type="button" onClick={() => irA('planta')} className={`${boton} bg-white/95 border-slate-300 text-slate-700`}><View size={16} aria-hidden="true" /> Planta</button>
-            <button type="button" onClick={() => irA('recorrido')} aria-pressed={modo === 'recorrido'} className={`${boton} ${modo === 'recorrido' ? 'bg-primary text-white border-primary' : 'bg-white/95 border-slate-300 text-slate-700'}`}><Footprints size={16} aria-hidden="true" /> Recorrer</button>
-            {pisoSel !== 'TODOS' && (
-              <button type="button" onClick={() => setCorte(c => !c)} aria-pressed={corte} className={`${boton} ${corte ? 'bg-primary text-white border-primary' : 'bg-white/95 border-slate-300 text-slate-700'}`}><Scissors size={16} aria-hidden="true" /> Corte a 1,2 m</button>
+
+          {/* Nombre del daño bajo el cursor */}
+          <div ref={etiquetaHover} className={`pointer-events-none absolute left-0 top-0 z-30 ${hl && !seleccion ? 'opacity-100' : 'opacity-0'} transition-opacity`} aria-hidden="true">
+            {hl && (
+              <span className="flex w-max max-w-[260px] items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[13px] font-semibold text-white shadow-lg">
+                <span className="h-3 w-3 shrink-0 rounded-sm ring-1 ring-white/40" style={{ background: hl.color }} />
+                <span>{hl.nombre} <span className="whitespace-nowrap font-normal text-slate-300">· clic para ver</span></span>
+              </span>
             )}
           </div>
-          {modo === 'recorrido' && (
-            <p className="absolute top-3 right-3 max-w-[260px] rounded-lg bg-slate-900/80 px-3 py-2 text-xs text-white">
-              Recorrido: W A S D o flechas para caminar, Q/E para bajar o subir, Mayús para ir más rápido. Arrastra para mirar alrededor; en el celular, arrastra con dos dedos para moverte.
-            </p>
-          )}
-          {seleccion && (
-            <div className="absolute top-3 left-3 max-w-[280px] rounded-lg bg-white px-3 py-2 text-sm shadow-lg border border-slate-200">
-              <p className="font-black text-slate-900">{seleccion.zona.codigo} · {seleccion.zona.nombre || codigos.find(l => l.codigo === seleccion.zona.codigo)?.nombre}</p>
-              <p className="text-slate-600">{seleccion.piso}{seleccion.zona.area ? ` · ${seleccion.zona.area.toFixed(1)} m²` : ''}</p>
-            </div>
-          )}
+
+          {/* Cruceta para caminar (sirve en el celular) */}
+          <AnimatePresence>
+            {modo === 'recorrido' && (
+              <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }} transition={t}
+                className="absolute inset-x-0 bottom-2 z-20 flex justify-center pointer-events-none">
+                <div className={`pointer-events-auto grid grid-cols-3 gap-1 p-1.5 ${barra}`} role="group" aria-label="Caminar">
+                <span />
+                <button type="button" {...pad('Avanzar')} aria-label="Avanzar" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><ArrowBigUp size={24} aria-hidden="true" /></button>
+                <span />
+                <button type="button" {...pad('GirarIzq')} aria-label="Girar a la izquierda" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><RotateCcw size={22} aria-hidden="true" /></button>
+                <button type="button" {...pad('Retroceder')} aria-label="Retroceder" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><ArrowBigDown size={24} aria-hidden="true" /></button>
+                <button type="button" {...pad('GirarDer')} aria-label="Girar a la derecha" className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-800 active:bg-primary active:text-white select-none"><RotateCw size={22} aria-hidden="true" /></button>
+                <p className="col-span-3 pt-1 text-center text-[11px] font-semibold leading-tight text-slate-600">Mantén presionado para caminar</p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Pista de gestos la primera vez */}
+          <AnimatePresence>
+            {verPista && modo !== 'recorrido' && !seleccion && (
+              <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={t}
+                className="absolute bottom-2 left-[68px] right-[68px] z-10 mx-auto flex max-w-md items-start gap-2 rounded-xl bg-slate-900/90 p-3 text-sm text-white shadow-lg">
+                <p className="flex-1 leading-snug">
+                  {tactil()
+                    ? <>Un dedo: <b>girar</b> · Pellizcar: <b>acercar</b> · Dos dedos: <b>mover</b> · Toca un color: <b>ver el daño</b></>
+                    : <>Arrastra: <b>girar</b> · Rueda: <b>acercar</b> · Clic derecho: <b>mover</b> · Clic en un color: <b>ver el daño</b></>}
+                </p>
+                <button type="button" onClick={cerrarPista} aria-label="Entendido, ocultar la pista" className="-m-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-white/10"><X size={18} aria-hidden="true" /></button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Ficha de la afectación tocada */}
+          <AnimatePresence>
+            {seleccion && sl && (
+              <motion.section key={seleccion.idx} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={t}
+                aria-label="Afectación seleccionada"
+                className="absolute bottom-2 left-2 right-2 z-30 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-2xl sm:left-[68px] sm:right-auto sm:w-[360px]">
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ring-1 ring-black/10" style={{ background: sl.color }}>
+                    <IconoSel size={20} aria-hidden="true" className="drop-shadow" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{GRUPOS_AFECTACION[sl.grupo]?.titulo || sl.grupo} · {sl.codigo}</p>
+                    <h3 className="text-lg font-black leading-tight text-slate-900">{sl.nombre}</h3>
+                  </div>
+                  <button type="button" onClick={() => setSeleccion(null)} aria-label="Cerrar" className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
+                </div>
+                {DESCRIPCION_AFECTACION[sl.codigo] && <p className="mt-2 text-[15px] leading-snug text-slate-700">{DESCRIPCION_AFECTACION[sl.codigo]}</p>}
+                <dl className="mt-2 grid grid-cols-2 gap-2 text-sm">
+                  <div className="rounded-lg bg-slate-50 px-3 py-2"><dt className="text-xs text-slate-500">Dónde</dt><dd className="font-bold text-slate-900">{seleccion.piso}</dd></div>
+                  {seleccion.zona.area > 0 && <div className="rounded-lg bg-slate-50 px-3 py-2"><dt className="text-xs text-slate-500">Área de la zona</dt><dd className="font-bold text-slate-900 tabular-nums">{m2(seleccion.zona.area)}</dd></div>}
+                </dl>
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  <button type="button" onClick={() => verZona(seleccion.zona)} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><ZoomIn size={16} aria-hidden="true" /> Acercar</button>
+                  <button type="button" onClick={() => { alternarCodigo(sl.codigo); setSeleccion(null); }} aria-label="Ocultar este tipo de daño" className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:border-primary"><EyeOff size={16} aria-hidden="true" /> Ocultar</button>
+                  <button type="button" onClick={compartir} className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-2 text-sm font-bold text-white hover:opacity-90"><Share2 size={16} aria-hidden="true" /> Enviar</button>
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
+
+          {/* Compartir (computador, sin menú nativo) */}
+          <AnimatePresence>
+            {menuCompartir && (
+              <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} transition={t}
+                role="dialog" aria-label="Compartir" className="absolute right-2 top-[76px] z-40 w-[280px] rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl">
+                <div className="mb-1 flex items-center justify-between">
+                  <p className="font-black text-slate-900">Compartir</p>
+                  <button type="button" onClick={() => setMenuCompartir(false)} aria-label="Cerrar" className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={18} aria-hidden="true" /></button>
+                </div>
+                <p className="mb-2 text-sm text-slate-600">{textoCompartir()}</p>
+                <label htmlFor="enlace3d" className="sr-only">Enlace a esta vista</label>
+                <input id="enlace3d" readOnly value={enlace()} onFocus={(e) => e.target.select()}
+                  className="mb-2 w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs text-slate-700" />
+                <button type="button" onClick={copiarEnlace} className="mb-1 flex min-h-[48px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold text-slate-800 hover:bg-slate-100"><Link2 size={18} aria-hidden="true" /> Copiar enlace a esta vista</button>
+                <button type="button" onClick={descargarImagen} className="flex min-h-[48px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold text-slate-800 hover:bg-slate-100"><Download size={18} aria-hidden="true" /> Descargar imagen</button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Aviso breve */}
+          <AnimatePresence>
+            {aviso && (
+              <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={t}
+                className="pointer-events-none absolute inset-x-2 top-[72px] z-50 flex justify-center">
+                <p role="status" className="flex items-center gap-2 rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-lg">
+                  <Check size={16} aria-hidden="true" /> {aviso}
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Ayuda */}
+          <AnimatePresence>
+            {ayuda && (
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reducir ? 0 : 0.15 }}
+                className="absolute inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-2 sm:items-center" onClick={() => setAyuda(false)}>
+                <motion.div role="dialog" aria-modal="true" aria-labelledby="ayuda3d" initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 40, opacity: 0 }} transition={t}
+                  onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl">
+                  <div className="flex items-center justify-between">
+                    <h3 id="ayuda3d" className="text-lg font-black text-slate-900">Cómo usar el modelo</h3>
+                    <button type="button" onClick={() => setAyuda(false)} aria-label="Cerrar ayuda" className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={20} aria-hidden="true" /></button>
+                  </div>
+                  <h4 className="mt-2 text-sm font-black uppercase tracking-wide text-slate-500">Moverse</h4>
+                  <ul className="mt-1 grid gap-1 text-[15px] text-slate-700">
+                    <li><b>Computador:</b> arrastra para girar, usa la rueda para acercar y el clic derecho para mover.</li>
+                    <li><b>Celular:</b> un dedo para girar, pellizca para acercar y dos dedos para mover.</li>
+                  </ul>
+                  <h4 className="mt-3 text-sm font-black uppercase tracking-wide text-slate-500">Botones</h4>
+                  <ul className="mt-1 grid gap-2 text-[15px] text-slate-700">
+                    {[
+                      [Building2, 'Pisos', 'A la izquierda. Elige un piso (S = sótano). El punto rojo indica que ese piso tiene daños.'],
+                      [Rotate3d, 'Afuera', 'El edificio completo, visto desde afuera.'],
+                      [MapIcon, 'Planta', 'Vista desde arriba, como un plano.'],
+                      [Footprints, 'Caminar', 'Entra al piso; usa las flechas de la pantalla o W A S D.'],
+                      [Scissors, 'Cortar', 'Quita lo que está encima para ver el piso por dentro.'],
+                      [ZoomIn, 'Acercar y alejar', 'También con la rueda o pellizcando.'],
+                      [RotateCw, 'Girar', 'Da la vuelta al edificio de a poco.'],
+                      [House, 'Inicio', 'Vuelve a la vista inicial.'],
+                      [Navigation2, 'Brújula', 'La flecha roja apunta al norte; tócala para poner el norte arriba.'],
+                      [Share2, 'Compartir', 'Envía una imagen y un enlace que abre esta misma vista.'],
+                    ].map(([I, n, d]) => (
+                      <li key={n} className="flex items-start gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"><I size={18} aria-hidden="true" /></span>
+                        <span><b>{n}.</b> {d}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <h4 className="mt-3 text-sm font-black uppercase tracking-wide text-slate-500">Colores</h4>
+                  <p className="mt-1 text-[15px] text-slate-700">Cada mancha de color es un daño marcado en los planos de calificación. Tócala para ver qué es, dónde está y su área. En la lista <b>¿Qué daños hay?</b> puedes leer qué significa cada uno y encenderlo o apagarlo con el ojo.</p>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
-        {/* Leyenda de afectaciones */}
-        <aside className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-2 min-h-0" aria-label="Afectaciones">
+        {/* ---------- Leyenda ---------- */}
+        <aside className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-2 min-h-0 lg:max-h-[76svh]" aria-labelledby="leyenda3d">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="font-black text-slate-900">Afectaciones</h3>
-            <button type="button" onClick={() => setVerAfect(v => !v)} aria-pressed={verAfect} className={`${boton} border-slate-300 text-slate-700`}>
-              {verAfect ? <Eye size={16} aria-hidden="true" /> : <EyeOff size={16} aria-hidden="true" />} {verAfect ? 'Visibles' : 'Ocultas'}
+            <div>
+              <h3 id="leyenda3d" className="text-lg font-black text-slate-900">¿Qué daños hay?</h3>
+              <p className="text-sm text-slate-600">{pisoNombre}{afect ? ` · ${Object.values(conteos).reduce((a, c) => a + c.n, 0)} zonas` : ''}</p>
+            </div>
+            <button type="button" onClick={() => setVerAfect(v => !v)} aria-pressed={verAfect}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:border-primary">
+              {verAfect ? <Eye size={16} aria-hidden="true" /> : <EyeOff size={16} aria-hidden="true" />} {verAfect ? 'Ocultar todo' : 'Mostrar todo'}
             </button>
           </div>
           {!afect && <p className="text-sm text-slate-600">Aún no se han exportado las afectaciones de los planos de calificación (Revit). El modelo ya se puede recorrer.</p>}
-          {afect && leyendaUsada.length === 0 && <p className="text-sm text-slate-600">Este piso no tiene afectaciones registradas.</p>}
-          <ul className="flex flex-col gap-1 overflow-y-auto max-h-[60svh]">
-            {leyendaUsada.map(l => {
-              const off = codigosOff.has(l.codigo);
-              const n = (afect.zonas || []).filter(z => z.codigo === l.codigo && (pisoSel === 'TODOS' || z.piso === pisoSel)).length;
+          {afect && grupos.length === 0 && <p className="text-sm text-slate-600">Este piso no tiene afectaciones registradas.</p>}
+          <div className={`flex flex-col gap-3 overflow-y-auto pr-1 ${verAfect ? '' : 'opacity-50'}`}>
+            {grupos.map(g => {
+              const IG = ICONO_GRUPO[g.grupo] || Droplets;
+              const info = GRUPOS_AFECTACION[g.grupo];
               return (
-                <li key={l.codigo}>
-                  <button type="button" aria-pressed={!off} onClick={() => setCodigosOff(s => { const t = new Set(s); if (t.has(l.codigo)) t.delete(l.codigo); else t.add(l.codigo); return t; })}
-                    className={`w-full min-h-[44px] flex items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-slate-50 ${off ? 'opacity-45' : ''}`}>
-                    <span className="h-4 w-4 rounded shrink-0 border border-black/10" style={{ background: l.color }} aria-hidden="true" />
-                    <span className="font-bold text-slate-900 w-7">{l.codigo}</span>
-                    <span className="flex-1 text-slate-700 leading-tight">{l.nombre}</span>
-                    <span className="text-xs text-slate-500 tabular-nums">{n}</span>
-                  </button>
-                </li>
+                <section key={g.grupo}>
+                  <div className="mb-1 flex items-center gap-2 text-slate-800">
+                    <IG size={16} aria-hidden="true" className="text-slate-500" />
+                    <h4 className="text-sm font-black">{info?.titulo || g.grupo}</h4>
+                  </div>
+                  {info && <p className="mb-1 text-xs text-slate-500">{info.texto}</p>}
+                  <ul className="flex flex-col gap-1">
+                    {g.items.map(l => {
+                      const off = codigosOff.has(l.codigo);
+                      const c = conteos[l.codigo];
+                      const ab = abierto === l.codigo;
+                      return (
+                        <li key={l.codigo} className={`rounded-lg border ${hover === l.codigo ? 'border-slate-400' : 'border-transparent'} ${ab ? 'bg-slate-50' : ''}`}>
+                          <div className="flex items-center">
+                            <button type="button" onClick={() => setAbierto(ab ? null : l.codigo)} aria-expanded={ab}
+                              className={`flex min-h-[48px] flex-1 items-center gap-2.5 rounded-lg px-2 text-left hover:bg-slate-50 ${off ? 'opacity-45' : ''}`}>
+                              <span className="h-5 w-5 shrink-0 rounded border border-black/10" style={{ background: l.color }} aria-hidden="true" />
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[15px] font-semibold leading-tight text-slate-900">{l.nombre}</span>
+                                <span className="block text-xs text-slate-500 tabular-nums">{l.codigo} · {c.n} {c.n === 1 ? 'zona' : 'zonas'} · {m2(c.area)}</span>
+                              </span>
+                              <ChevronDown size={16} aria-hidden="true" className={`shrink-0 text-slate-400 transition-transform ${ab ? 'rotate-180' : ''}`} />
+                            </button>
+                            <button type="button" onClick={() => alternarCodigo(l.codigo)} aria-pressed={!off} aria-label={`${off ? 'Mostrar' : 'Ocultar'} ${l.nombre}`}
+                              className="flex h-12 w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100">
+                              {off ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+                            </button>
+                          </div>
+                          <AnimatePresence initial={false}>
+                            {ab && (
+                              <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={t}
+                                className="px-3 text-sm leading-snug text-slate-700">
+                                <span className="block pb-2">{DESCRIPCION_AFECTACION[l.codigo] || 'Afectación marcada en los planos de calificación.'}</span>
+                              </motion.p>
+                            )}
+                          </AnimatePresence>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
               );
             })}
-          </ul>
+          </div>
+          <p className="mt-auto border-t border-slate-100 pt-2 text-xs text-slate-500">{meta ? `Fuente: ${meta.fuente} y planos de calificación (Revit).` : 'Cargando…'}</p>
         </aside>
       </div>
     </div>

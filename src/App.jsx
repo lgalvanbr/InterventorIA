@@ -219,7 +219,7 @@ export default function App() {
       })
     );
     const viewParam = new URLSearchParams(window.location.search);
-    const isReadOnlyView = ['contractor', 'landing', 'dashboard', 'landing-only', 'map', 'map-only'].includes(viewParam.get('mode') || viewParam.get('view') || viewParam.get('share') || '');
+    const isReadOnlyView = ['contractor', 'landing', 'dashboard', 'landing-only', 'map', 'map-only', 'modelo3d'].includes(viewParam.get('mode') || viewParam.get('view') || viewParam.get('share') || '');
     try {
       localStorage.setItem(storageKey('geo_interventoria_projects_v7'), JSON.stringify(loadedProjects));
     } catch { /* sin almacenamiento */ }
@@ -322,6 +322,10 @@ export default function App() {
       setView('dashboard');
     } else if (modeParam === 'map' || modeParam === 'map-only') {
       setView('map-only');
+    } else if (modeParam === 'modelo3d') {
+      // Enlace compartido desde el visor 3D: abre el modelo en solo lectura
+      setIsContractorMode(true);
+      setView('modelo3d');
     }
   }, []);
 

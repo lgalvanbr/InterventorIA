@@ -53,6 +53,10 @@ export default defineConfig({
             if (/node_modules[\\/]three[\\/]/.test(id)) {
               return 'vendor-three';
             }
+            // Animaciones de interfaz: solo las usa el visor 3D; van en su paquete perezoso, no en vendor-utils
+            if (/node_modules[\\/](framer-motion|motion-dom|motion-utils)[\\/]/.test(id)) {
+              return undefined;
+            }
             if (id.includes('leaflet')) {
               return 'vendor-leaflet';
             }
