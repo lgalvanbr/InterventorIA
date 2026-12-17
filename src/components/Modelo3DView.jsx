@@ -310,6 +310,7 @@ export default function Modelo3DView({ frentes = [], solo = false }) {
   const [verLeyenda, setVerLeyenda] = useState(false); // celular: lista de daños como hoja inferior
   const [hojaMin, setHojaMin] = useState(false); // celular: hoja de detalle minimizada para ver el modelo
   const [pisosAbiertos, setPisosAbiertos] = useState(false); // celular: selector de pisos desplegado
+  const [altoVisor, setAltoVisor] = useState(0); // alto del visor: con ventanas bajas los pisos se compactan
   const arrastre = useDragControls();
   const arrastrando = useRef(false);
   const [verPista, setVerPista] = useState(() => { try { return localStorage.getItem('modelo3d_pista_vista') !== '1'; } catch { return true; } });
@@ -329,6 +330,14 @@ export default function Modelo3DView({ frentes = [], solo = false }) {
       fetch(cfg.fotos).then(r => (r.ok ? r.json() : null)).then(setFotosData).catch(() => setFotosData(null));
     }
   }, [cfg.url, cfg.afectaciones, cfg.fotos, cfg.lesiones]);
+
+  useEffect(() => {
+    const el = contenedor.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(([e]) => setAltoVisor(Math.round(e.contentRect.height)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [cfg.url, meta]); // el visor aparece cuando hay proyecto y modelo
 
   // Enlace compartido: ?piso=P1&zona=123
   useEffect(() => {
@@ -1472,6 +1481,9 @@ export default function Modelo3DView({ frentes = [], solo = false }) {
   });
   const barra = 'rounded-xl border border-slate-200 bg-white/95 shadow-md backdrop-blur';
   const movil = !esAncho;
+  // Pisos: columna completa si cabe; compacta en ventanas bajas; botón desplegable en el celular o si no cabe
+  const pisosDesplegable = movil || (altoVisor > 0 && altoVisor < 360);
+  const pisosCompactos = !pisosDesplegable && altoVisor > 0 && altoVisor < 470;
   const hayHoja = movil && (seleccion || (puntoSel && !panelLateral));
   const hojaAbierta = (hayHoja && !hojaMin) || (movil && verLeyenda);
   // Hoja inferior del celular: se arrastra desde el asa; hacia abajo se minimiza (o se cierra la lista)
@@ -1532,7 +1544,7 @@ export default function Modelo3DView({ frentes = [], solo = false }) {
           <div ref={montaje} className="absolute inset-0" />
 
           {/* Pisos, como un ascensor: arriba la cubierta, abajo el sótano */}
-          {movil && (
+          {pisosDesplegable && (
             <button type="button" onClick={() => setPisosAbiertos(v => !v)} aria-expanded={pisosAbiertos} aria-controls="pisos3d"
               aria-label={`Piso: ${pisoNombre}. Cambiar de piso`}
               className={`absolute left-2 top-[70px] z-40 flex min-h-[52px] min-w-[52px] flex-col items-center justify-center rounded-xl px-1.5 ${pisosAbiertos ? 'bg-primary text-white shadow-md' : `${barra} text-slate-900`}`}>
@@ -1544,14 +1556,14 @@ export default function Modelo3DView({ frentes = [], solo = false }) {
             </button>
           )}
           <AnimatePresence>
-          {(!movil || pisosAbiertos) && (
+          {(!pisosDesplegable || pisosAbiertos) && (
           <motion.nav id="pisos3d" aria-label="Pisos" key="pisos"
-            initial={movil ? { opacity: 0, y: -8 } : false} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={t}
-            className={`absolute left-2 z-40 flex flex-col items-center gap-0.5 p-1 ${barra} ${movil ? 'top-[128px] max-h-[calc(100%-136px)] overflow-y-auto' : 'top-1/2 -translate-y-1/2 !z-20'}`}>
-            {!movil && <span className="px-1 pb-0.5 text-[11px] font-black uppercase tracking-wide text-slate-500">Pisos</span>}
+            initial={pisosDesplegable ? { opacity: 0, y: -8 } : false} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={t}
+            className={`absolute left-2 z-40 flex flex-col items-center p-1 ${barra} ${pisosCompactos ? 'gap-0' : 'gap-0.5'} ${pisosDesplegable ? 'top-[128px] max-h-[calc(100%-136px)] overflow-y-auto' : 'inset-y-2 my-auto h-fit max-h-[calc(100%-1rem)] overflow-y-auto !z-20'}`}>
+            {!pisosDesplegable && !pisosCompactos && <span className="px-1 pb-0.5 text-[11px] font-black uppercase tracking-wide text-slate-500">Pisos</span>}
             <Pista texto="Ver todo el edificio" lado="derecha">
               <button type="button" onClick={() => { elegirPiso('TODOS'); setPisosAbiertos(false); }} aria-pressed={pisoSel === 'TODOS'} aria-label="Todo el edificio"
-                className={`flex h-11 w-11 items-center justify-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === 'TODOS' ? 'bg-primary text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+                className={`flex ${pisosCompactos ? 'h-9' : 'h-11'} w-11 shrink-0 items-center justify-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === 'TODOS' ? 'bg-primary text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
                 <Building2 size={20} aria-hidden="true" />
               </button>
             </Pista>
@@ -1560,7 +1572,7 @@ export default function Modelo3DView({ frentes = [], solo = false }) {
               return (
                 <Pista key={p.id} texto={`${p.nombre}${n ? ` · ${n} zonas con daños` : ''}`} lado="derecha">
                   <button type="button" onClick={() => { elegirPiso(p.id); setPisosAbiertos(false); }} aria-pressed={pisoSel === p.id} aria-label={p.nombre}
-                    className={`relative flex h-11 w-11 items-center justify-center rounded-lg text-base font-black tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === p.id ? 'bg-primary text-white' : 'text-slate-800 hover:bg-slate-100'}`}>
+                    className={`relative flex ${pisosCompactos ? 'h-9' : 'h-11'} w-11 shrink-0 items-center justify-center rounded-lg text-base font-black tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${pisoSel === p.id ? 'bg-primary text-white' : 'text-slate-800 hover:bg-slate-100'}`}>
                     {etiquetaPiso(p)}
                     {n > 0 && <span className={`absolute right-1 top-1 h-2 w-2 rounded-full ${pisoSel === p.id ? 'bg-white' : 'bg-rose-500'}`} aria-hidden="true" />}
                   </button>
@@ -1604,11 +1616,11 @@ export default function Modelo3DView({ frentes = [], solo = false }) {
           </div>
 
           {/* Piso actual y carga */}
-          <div className={`pointer-events-none absolute z-10 ${movil ? 'left-[66px] top-[82px]' : 'left-16 top-2'}`}>
+          <div className={`pointer-events-none absolute z-10 ${pisosDesplegable ? 'left-[66px] top-[82px]' : 'left-16 top-2'}`}>
             <span className="rounded-full bg-slate-900/80 px-3 py-1.5 text-sm font-bold text-white shadow">{pisoNombre}</span>
           </div>
           {cargando && (
-            <div className={`absolute z-10 rounded-lg bg-white/95 px-3 py-2 text-sm text-slate-700 shadow flex items-center gap-2 ${movil ? 'left-[66px] top-[118px]' : 'left-16 top-12'}`} role="status">
+            <div className={`absolute z-10 rounded-lg bg-white/95 px-3 py-2 text-sm text-slate-700 shadow flex items-center gap-2 ${pisosDesplegable ? 'left-[66px] top-[118px]' : 'left-16 top-12'}`} role="status">
               <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> Cargando pisos {progreso.cargados}/{progreso.total}
             </div>
           )}
