@@ -33,7 +33,7 @@ export const DESCRIPCION_AFECTACION = {
   B4: 'Pisos o elementos que bajaron de nivel.',
   C1: 'Manchas blancas de sales que salen con la humedad (eflorescencias).',
   C2: 'Óxido en metales o manchas de óxido.',
-  C3: 'Capas o costras sobre la superficie.',
+  C3: 'Metal que se carcome y pierde material por la corrosión.',
   C4: 'El material se deshace o se descompone por la acción del clima (meteorización).',
   C5: 'Capa oscura y dura de contaminación pegada a la piedra o al pañete (costra negra).',
   D1: 'Organismos que atacan la madera u otros materiales.',
