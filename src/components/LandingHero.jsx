@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Layers, MapPin, FileText } from 'lucide-react';
+import { Layers, MapPin, FileText, Columns2 } from 'lucide-react';
 import { frenteReportDays } from '../data/reportCoverage';
 import { useProject } from '../context/ProjectContext';
 import { usaPlanos } from '../data/planos';
@@ -25,7 +25,7 @@ const shortDate = (iso) => {
   return `${d} ${MONTHS[m - 1]}`;
 };
 
-function Lane({ title, frentes, reportedIds, grown }) {
+function Lane({ title, frentes, reportedIds, grown, onFrenteClick }) {
   return (
     <div className="landing-lane">
       <div className="flex items-baseline justify-between mb-2">
@@ -42,7 +42,10 @@ function Lane({ title, frentes, reportedIds, grown }) {
             <div
               key={f.id}
               role="listitem"
-              className="landing-bar"
+              className={`landing-bar ${onFrenteClick ? 'is-clickable' : ''}`}
+              onClick={onFrenteClick ? () => onFrenteClick(f.id) : undefined}
+              onKeyDown={onFrenteClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onFrenteClick(f.id); } } : undefined}
+              tabIndex={onFrenteClick ? 0 : undefined}
               title={`Frente ${f.frente || ''} · CIV ${f.civ || 'N/A'} · ${f.eje || f.name || ''}\nAvance ${progress}%${reported ? '' : ' · sin reporte esta semana'}`}
               aria-label={`Frente ${f.frente}, avance ${progress} por ciento${reported ? '' : ', sin reporte esta semana'}`}
             >
@@ -77,6 +80,7 @@ export default function LandingHero({
   isContractorMode,
   viewMode,
   onViewModeChange,
+  onFrenteClick,
   onCopyMonth,
   weeks = [],
   selectedWeek,
@@ -141,7 +145,7 @@ export default function LandingHero({
 
       <div className="landing-lanes">
         {lanes.map(l => (
-          <Lane key={l.key} title={l.title} frentes={l.frentes} reportedIds={reportedIds} grown={grown} />
+          <Lane key={l.key} title={l.title} frentes={l.frentes} reportedIds={reportedIds} grown={grown} onFrenteClick={onFrenteClick} />
         ))}
       </div>
 
@@ -155,6 +159,9 @@ export default function LandingHero({
         </p>
         <div className="flex flex-wrap gap-2">
           <div className="landing-toggle" role="group" aria-label="Vista de frentes">
+            <button type="button" aria-pressed={viewMode === 'frente'} onClick={() => onViewModeChange('frente')}>
+              <Columns2 size={15} /> Frente a frente
+            </button>
             <button type="button" aria-pressed={viewMode === 'grid'} onClick={() => onViewModeChange('grid')}>
               <Layers size={15} /> Tarjetas
             </button>
