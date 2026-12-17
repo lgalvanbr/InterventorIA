@@ -144,8 +144,8 @@ export const PEDROA_CONFIG = {
     url: '/proyectos/pedroa/modelo3d/modelo.json',
     afectaciones: '/proyectos/pedroa/modelo3d/afectaciones.json',
     trimbleUrl: 'https://web.connect.trimble.com/projects/8vqTrvAIcsc/viewer/3d/?modelId=6-PylRFdaAA',
-    // El IFC viene orientado al norte real; se gira para alinearlo con los planos (norte ~39° a la izquierda)
-    giroGrados: 39
+    // El IFC viene en coordenadas del sitio (eje X a -31,52°, IFCAXIS2PLACEMENT3D #86); se gira para alinearlo con los planos
+    giroGrados: 31.52
   },
   // Documentos en Trimble Connect: árbol por especialidad para que cada especialista encuentre el
   // documento y copie su enlace (vista Documentos Trimble). proyectoUrl: enlace al proyecto en

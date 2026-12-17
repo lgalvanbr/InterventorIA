@@ -14,6 +14,12 @@ const chip = 'shrink-0 inline-flex items-center gap-1.5 min-h-[44px] px-3 rounde
 const boton = 'inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg border text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
 const ALTURA_OJOS = 1.6;
 const CORTE_SOBRE_PISO = 1.2;
+// Cota del piso terminado (nivel arquitectónico del IFC); el zmin de la malla puede quedar muy por debajo
+const nivelDe = (meta, p) => {
+  const ns = (meta?.niveles || []).filter(n => n.piso === p.id);
+  const n = ns.find(x => /ARQUITECT/i.test(x.nombre)) || ns[ns.length - 1];
+  return n ? n.cota : p.zmin;
+};
 
 const reduceMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const unirUrl = (base, archivo) => new URL(archivo, new URL(base, window.location.href)).toString();
@@ -198,7 +204,7 @@ export default function Modelo3DView() {
       (z.huecos || []).forEach(h => forma.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y)))));
       const color = afect.leyenda?.find(l => l.codigo === z.codigo)?.color || '#e11d48';
       const malla = new THREE.Mesh(new THREE.ShapeGeometry(forma), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }));
-      malla.position.z = (z.cota ?? piso.zmin) + 0.06;
+      malla.position.z = (z.cota ?? nivelDe(meta, piso)) + 0.06;
       malla.renderOrder = 2;
       malla.userData = { zona: z, piso: piso.nombre };
       m.afect.add(malla);
@@ -224,7 +230,7 @@ export default function Modelo3DView() {
     });
     const sel = meta.pisos[idx];
     // Corte horizontal como en planta: a 1,2 m sobre el piso elegido
-    m.plano.constant = pisoSel !== 'TODOS' && corte && sel ? sel.zmin + CORTE_SOBRE_PISO : 1e6;
+    m.plano.constant = pisoSel !== 'TODOS' && corte && sel ? nivelDe(meta, sel) + CORTE_SOBRE_PISO : 1e6;
     m.afect.children.forEach(o => {
       const z = o.userData.zona;
       const i = meta.pisos.findIndex(p => p.id === z.piso);
@@ -238,7 +244,7 @@ export default function Modelo3DView() {
     if (!m || !meta) return;
     const sel = meta.pisos.find(p => p.id === pisoSel);
     const b = sel ? sel.bbox : m.bb;
-    const y0 = sel ? sel.zmin : 0;
+    const y0 = sel ? nivelDe(meta, sel) : 0;
     const c = m.aMundo((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, y0);
     if (vista === 'planta') {
       m.camera.position.set(c.x, y0 + m.radio * 1.6, c.z + 0.01);
